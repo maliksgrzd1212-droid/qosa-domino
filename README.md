@@ -1,1 +1,48 @@
-# qosa-domino
+# Qoşa Domino
+
+Telefon 365 və 101: onlayn, dostla, botla. Bir server, bir veb-tətbiq, Android və iOS qabıqları.
+
+## Dostla bu gün oynamaq
+
+Lazım olan: kompüterdə [Node.js 22 və ya yeni](https://nodejs.org).
+
+0. Kodu GitHub-dan götürmüsünüzsə, bir dəfə `npm ci && npm run build` edin. Göndərilən zip-də yığılmış server artıq var.
+1. `basla.bat` (Windows) və ya `./basla.sh` (Mac, Linux) açın. Pəncərə açıq qalsın.
+2. Dost başqa yerdədirsə, [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) quraşdırın və ikinci pəncərədə yazın:
+
+   ```bash
+   cloudflared tunnel --url http://localhost:3000
+   ```
+
+   Verdiyi `https://….trycloudflare.com` ünvanını hər iki telefonda açın. Eyni Wi-Fi-dasınızsa, tunel lazım deyil: serverin yazdığı `http://192.168…:3000` ünvanı kifayətdir (mikrofon yalnız https-də və APK-da açılır).
+3. Biriniz **Dostla masa → Masanı qur**, o biriniz **Dostla masa → Mənə parol göndərilib**.
+
+Android demo APK-sı repoda yoxdur, `./scripts/apk.sh` ilə yığılır: quraşdırın, girişdə **Server** düyməsinə həmin ünvanı yazın. iPhone-da Safari ilə açın, Paylaş → Ana ekrana əlavə et.
+
+Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır. Daimi ünvan üçün aşağıdakı «Server».
+
+## Kod
+
+| Qovluq | Nə var |
+|---|---|
+| `src/shared` | Qaydalar, bot, masa: server və telefon eyni kodu işlədir |
+| `src/server` | Hesab, masalar, dostlar, turnir, liqa, balans, admin API |
+| `src/client` | Ekranlar, 3D masa, səs. `admin.html`, `sayt.html`, `mexfilik.html` |
+| `tests` | Vahid və simulyasiya testləri, `e2e` iki telefon testi |
+
+```bash
+npm ci && npm test && npm run build && npm start
+```
+
+`npm run e2e` iki brauzer telefonunu real masada oynadır (Playwright lazımdır).
+
+## Server
+
+`.env.example`-ı `.env` kimi kopyalayın. `ADMIN_PASSWORD` verilməsə, `/admin` söndürülüdür. Docker: `docker build -t qosa . && docker run -p 3000:3000 -v qosa:/data --env-file .env qosa`. Render üçün `render.yaml` hazırdır; pulsuz planda disk olmadığından hesablar yenidən başlayanda silinir.
+
+Mağazadan əvvəl mütləq: `DEMO_PURCHASES=0`, https, proxy arxasında `TRUST_PROXY=1`, TURN serveri (mobil internetdə səs üçün), gündəlik baza nüsxəsi.
+
+## Mobil
+
+Android: Node 24, JDK 21, Android SDK 37 ilə `./scripts/apk.sh`. Demo APK http serverə icazə verir; mağaza yığımında `DEMO` qoymayın.
+iOS: Mac-da `npx cap sync ios && npx cap open ios`.
