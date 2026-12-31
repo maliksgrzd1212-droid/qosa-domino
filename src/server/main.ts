@@ -2,7 +2,7 @@ import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { extname, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Config } from '../shared/proto.ts';
 import { Db, sha, type UserRow } from './db.ts';
@@ -131,7 +131,6 @@ export function startServer(o: ServerOpts) {
     const pages: Record<string, string> = { '/': 'index.html', '/admin': 'admin.html', '/sayt': 'sayt.html', '/mexfilik': 'mexfilik.html' };
     const f = resolve(web, '.' + sep + (pages[p.replace(/\/$/, '') || '/'] ?? p));
     if (f.startsWith(web + sep) && existsSync(f) && statSync(f).isFile()) return file(res, f, req);
-    if (!extname(p) && existsSync(join(web, 'index.html'))) return file(res, join(web, 'index.html'), req);
     res.statusCode = 404; res.end('Tapılmadı');
   });
 
