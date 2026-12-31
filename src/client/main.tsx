@@ -55,6 +55,8 @@ if (native) {
   void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {}); void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
   void Native.addListener('backButton', () => { const s = get(); if (s.table) hooks.leaveAsk(); else if (s.play) set({ play: false }); else if (s.stack.length > 1) back(); else void Native.minimizeApp(); });
 }
+const fit = () => document.documentElement.style.setProperty('--z', String(Math.min(1, innerWidth / 390)));
+fit(); addEventListener('resize', fit);
 createRoot(document.getElementById('root')!).render(<App />);
 net.start();
 // Daş şəkillərini əvvəlcədən hazırla ki, masa dərhal açılsın

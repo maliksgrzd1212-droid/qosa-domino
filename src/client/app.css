@@ -200,8 +200,10 @@ button.cut{transition:transform .1s,filter .15s}button.cut:active{transform:scal
 .dom.pair img{filter:drop-shadow(0 0 2px #ffd977) drop-shadow(0 0 8px #ffb52e)}
 .skip{position:relative;justify-self:center;display:block;margin:8px auto -2px;min-height:40px;padding:0 20px;border-radius:20px;background:#1c060ce6;box-shadow:inset 0 0 0 1.500px var(--gold);color:#ffe3a1;font-weight:680;font-size:14.500px}
 .festive:not(:has(~.home)) .art{display:none}.game .grow b{white-space:nowrap}
-@media(max-width:379px){.game{gap:10px}.game .grow b{font-size:19px}.game .pill{padding:0 11px}}
-@media(max-width:359px){.three .art{width:70px}.pay{grid-template-columns:1fr}.tabs span{width:40px}}
+/* 390-dan dar telefonda yerləşmə dəyişmir, bütöv kiçilir: hər ekranda eyni dizayn (--z main.tsx-dədir) */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.home,.tabs,.playsheet,.festive{zoom:var(--z,1)}
+.me{position:relative}.me h1{padding-right:66px}.me .stat{position:absolute;right:-3px;top:-4px;height:36px;border-radius:12px}
 /* Ekranlar arası keçid */
 ::view-transition{pointer-events:none}::view-transition-group(root){animation-duration:.26s}::view-transition-image-pair(root){isolation:auto}
 ::view-transition-old(root),::view-transition-new(root){mix-blend-mode:normal;animation-duration:.26s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both}
