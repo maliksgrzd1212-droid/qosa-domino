@@ -73,6 +73,7 @@ export interface Api {
   voiceState: [{ on: boolean }, true];
   friends: [Record<string, never>, { friends: FriendRow[]; incoming: PublicUser[]; sent: PublicUser[] }];
   friendAdd: [{ code?: string; id?: string }, 'sent' | 'friends'];
+  friendSearch: [{ q: string }, PublicUser[]];
   friendAnswer: [{ id: string; ok: boolean }, true];
   friendRemove: [{ id: string }, true];
   block: [{ id: string }, true];

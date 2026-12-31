@@ -1,5 +1,9 @@
 # Mənbələr
 
+## ikon/*.webp
+
+Öz işimizdir: `tools/ikonlar.py` Blender-də (Cycles) modelləri qurur və render edir. Kənar model, şəkil və ya faktura istifadə olunmayıb.
+
 - `cay.webp`: real armudu stəkan fotosu. Müəllif betül nur akyürek, [Pexels 40955915](https://www.pexels.com/photo/warm-turkish-tea-in-traditional-glass-40955915/), Pexels lisenziyası (kommersiya istifadəsi pulsuzdur). Fonu kəsilib, rəngi uyğunlaşdırılıb.
 - `el.glb`: `@webxr-input-profiles/assets` paketindən `generic-hand` modeli. MIT License, Copyright (c) 2019 Amazon.
 

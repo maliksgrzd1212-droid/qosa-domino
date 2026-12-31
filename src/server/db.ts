@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { fold } from '../shared/az.ts';
 import { DatabaseSync } from 'node:sqlite';
 import type { Game } from '../shared/engine.ts';
 import { START_GOLD, START_SILVER, type Me } from '../shared/proto.ts';
@@ -48,6 +49,10 @@ export class Db {
     this.d = new DatabaseSync(path);
     this.d.exec('PRAGMA journal_mode=WAL;PRAGMA foreign_keys=ON;PRAGMA synchronous=NORMAL;PRAGMA busy_timeout=3000;');
     this.d.exec(SCHEMA);
+    // Ada görə axtarış açarı: əvvəlki versiyanın bazasına da əlavə olunur
+    if (!this.all<{ name: string }>('PRAGMA table_info(users)').some((c) => c.name === 'find')) this.d.exec("ALTER TABLE users ADD COLUMN find TEXT NOT NULL DEFAULT ''");
+    this.tx(() => { for (const u of this.all<{ id: string; name: string }>("SELECT id,name FROM users WHERE find=''")) this.run('UPDATE users SET find=? WHERE id=?', fold(u.name) || '?', u.id); });
+    this.d.exec('CREATE INDEX IF NOT EXISTS users_find ON users(find)');
   }
   private st(sql: string) { let s = this.cache.get(sql); if (!s) this.cache.set(sql, (s = this.d.prepare(sql))); return s; }
   all<T>(sql: string, ...p: P[]) { return this.st(sql).all(...p) as T[]; }
@@ -66,7 +71,7 @@ export class Db {
     const id = newId(), now = Date.now();
     let code = randCode(6);
     while (this.get('SELECT 1 FROM users WHERE code=?', code)) code = randCode(6);
-    this.run('INSERT INTO users(id,name,avatar,code,google_sub,apple_sub,silver,gold,created,seen) VALUES(?,?,?,?,?,?,?,?,?,?)', id, name, avatar, code, link.google ?? null, link.apple ?? null, START_SILVER, START_GOLD, now, now);
+    this.run('INSERT INTO users(id,name,find,avatar,code,google_sub,apple_sub,silver,gold,created,seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, name, fold(name) || '?', avatar, code, link.google ?? null, link.apple ?? null, START_SILVER, START_GOLD, now, now);
     return this.user(id)!;
   }
   newSession(uid: string) {

@@ -6,7 +6,7 @@ import type { Snap } from '../../shared/table.ts';
 import { nth } from '../../shared/az.ts';
 import { hooks, lastLocal, set, startLesson, startLocal, table, toggleVoice, useStore, type TableState } from '../store.ts';
 import { buzz, clack, prefs, sfx } from '../sound.ts';
-import { TableScene, type Choice } from '../three/scene.ts';
+import { DEAL, TableScene, type Choice } from '../three/scene.ts';
 import { Avatar, Btn, Confirm, GAME, Icon, Sheet, signed, useSprites } from '../ui.tsx';
 
 const name = (t: number) => `${TILES[t][0]}-${TILES[t][1]}`;
@@ -24,7 +24,7 @@ export function TableScreen({ t }: { t: TableState }) {
   const [pop, setPop] = useState<{ id: number; x: number; y: number; n: number; tx: number; ty: number } | null>(null);
   const [fly, setFly] = useState<{ id: number; seat: number; n: number } | null>(null);
   const [menu, setMenu] = useState<'say' | 'log' | 'leave' | null>(null);
-  const [result, setResult] = useState(false);
+  const [result, setResult] = useState(false), [hold, setHold] = useState(false);
   const [glOk, setGl] = useState(true), [gen, setGen] = useState(0);
   const bubbles = useStore((s) => s.bubbles), voiceOn = useStore((s) => s.voiceOn), voice = useStore((s) => s.voice), online = useStore((s) => s.status);
   const myTurn = snap.phase === 'play' && snap.turn === me;
@@ -34,22 +34,26 @@ export function TableScreen({ t }: { t: TableState }) {
   const draw = myTurn && canDraw(snap.rules, snap.bazar, moves.length > 0, !snap.board.order.length);
   const others = Array.from({ length: n - 1 }, (_, i) => (me + 1 + i) % n);
   const choices = useMemo<Choice[]>(() => (sel === null ? [] : moves.filter((m) => m.length === 1 && m[0].tile === sel).map((m) => ({ key: keyOf(m), plays: m, end: m[0].end as Choice['end'] }))), [sel, moves]);
-  const combo = useMemo(() => {
-    const c = moves.filter((m) => m.length > 1 && (sel === null || m.some((p) => p.tile === sel)));
-    return c.sort((a, b) => b.length - a.length || moveScore(view, b) - moveScore(view, a))[0] ?? null;
-  }, [moves, sel, view]);
+  /** Birlikdə atıla bilən qoşalar: hər dəst üçün ən çox xal yazan yerləşmə, ən yaxşı iki dəst */
+  const combos = useMemo(() => {
+    const best = new Map<string, { plays: Play[]; score: number }>();
+    for (const m of moves) if (m.length > 1) { const k = m.map((p) => p.tile).sort((a, b) => a - b).join(), score = moveScore(view, m); if (score > (best.get(k)?.score ?? 0)) best.set(k, { plays: m, score }); }
+    return [...best.values()].sort((a, b) => b.score - a.score || b.plays.length - a.plays.length).slice(0, 2);
+  }, [moves, view]);
+  const combo = combos[0] ?? null, pair = useMemo(() => new Set(combo?.plays.map((p) => p.tile)), [combo]);
 
   /* 3D səhnə */
+  const inset = useRef(() => {});
   useEffect(() => {
     let sc: TableScene;
     try { sc = new TableScene(canvas.current!, () => { setTimeout(() => setGen((g) => g + 1), 300); }); } catch { setGl(false); return; }
     scene.current = sc;
     const ro = new ResizeObserver(() => sc.resize()); ro.observe(root.current!);
-    sc.setBoard(snap.board, null);
+    sc.setBoard(snap.board, null); inset.current();
     return () => { ro.disconnect(); scene.current = null; sc.dispose(); };
   }, [gen]);
   useLayoutEffect(() => {
-    const f = () => {
+    const f = inset.current = () => {
       const r = root.current!.getBoundingClientRect(), top = root.current!.querySelector('.rivals')!.getBoundingClientRect(), bot = root.current!.querySelector('.mine')!.getBoundingClientRect();
       scene.current?.setInsets({ top: top.bottom - r.top + 6, bottom: r.bottom - bot.top + 6, side: Math.max(12, r.width * 0.035) });
     };
@@ -72,7 +76,7 @@ export function TableScreen({ t }: { t: TableState }) {
     seen.current = t.seq;
     setSel(null);
     const sc = scene.current, play = t.evs.find((e) => e.t === 'play'), scored0 = !!play, dealt = t.evs.some((e) => e.t === 'deal');
-    if (sc && dealt && !scored0) sc.deal(snap.seats.map((_, i) => seatPoint((me + i) % n)));
+    if (sc && dealt && !scored0) { setHold(true); sc.deal(snap.seats.map((_, i) => seatPoint((me + i) % n)), () => { setHold(false); sfx.shuffle(); }); }
     if (sc) {
       const scored = play?.t === 'play' ? play : null;
       sc.setBoard(snap.board, !first && scored ? seatPoint(scored.seat) : null, (i) => {
@@ -91,7 +95,7 @@ export function TableScreen({ t }: { t: TableState }) {
       });
     }
     dropAt.current = null;
-    if (dealt) { sfx.shuffle(); setResult(false); }
+    if (dealt) setResult(false);
     const d = t.evs.find((e) => e.t === 'draw');
     if (d?.t === 'draw') { clack(0.35); const id = Date.now(); setFly({ id, seat: d.seat, n: d.n }); setTimeout(() => setFly((x) => (x?.id === id ? null : x)), 700); }
     if (snap.phase !== 'play') {
@@ -163,6 +167,7 @@ export function TableScreen({ t }: { t: TableState }) {
       </div>
       <button type="button" className="round" aria-label="Gedişlər" onClick={() => setMenu('log')}><Icon n="clock" s={20} /></button>
     </div>
+    {coach && !coach.done && <button type="button" className="skip" onClick={() => hooks.leaveAsk()}>Dərsi keç</button>}
     <div className="rivals">
       {others.map((s) => <Plate key={s} snap={snap} s={s} deadline={t.deadline} seq={t.seq} back={sprites?.[28]} voice={voiceOn[s]} score={snap.scores.length > 2 ? snap.scores[s] : null} bubble={bubbles.find((b) => b.seat === s)} />)}
     </div>
@@ -182,16 +187,16 @@ export function TableScreen({ t }: { t: TableState }) {
           <button type="button" className="round" aria-label="İfadə göndər" onClick={() => setMenu('say')}><Icon n="chat" s={20} /></button>
         </div>
       </div>
-      <div className={'turn' + (myTurn ? ' go' : '')} role="status">
+      <div className={'turn' + (myTurn ? ' go' : '')} role="status" style={dealing ? { animation: `fade .25s ${DEAL - 200}ms both`, animationPlayState: hold ? 'paused' : undefined } : undefined}>
         {myTurn && <i key={t.seq} style={{ animationDuration: `${snap.turnMs}ms`, animationDelay: `${-(snap.turnMs - Math.max(0, t.deadline - Date.now()))}ms` }} />}
         <span>{word}</span>
         {bubbles.filter((b) => b.seat === me).map((b) => <Bub key={b.id} b={b} />)}
       </div>
-      {combo && myTurn && <Btn kind="teal" cls="combo" onClick={() => commit(combo)}>Qoşaları birlikdə at: +{moveScore(view, combo)}</Btn>}
+      {myTurn && combos.length > 0 && <div className="combos">{combos.map((c, i) => <button type="button" className={'combo' + (i ? ' alt' : '') + (coach?.combo ? ' tip' : '')} key={c.plays.map((p) => p.tile).join()} aria-label={`${c.plays.map((p) => name(p.tile)).join(' və ')} birlikdə at, ${c.score} xal`} onClick={() => { buzz('heavy'); commit(c.plays); }}>{sprites && <span>{c.plays.map((p) => <img key={p.tile} src={sprites[p.tile]} alt="" />)}</span>}{c.plays.length} qoşa at <b>+{c.score}</b></button>)}</div>}
       <div className="hand" style={{ '--n': per } as CSSProperties}>
         {snap.my.map((x, i) => {
           const ok = live.has(x), dim = myTurn && !ok && snap.rules.hints;
-          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}${coach?.tile === x ? ' tip' : ''}`} style={{ animationDelay: `${(dealing ? 2150 : 0) + Math.min(i, 9) * 55}ms` }}
+          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}${coach?.tile === x ? ' tip' : ''}${myTurn && pair.has(x) ? ' pair' : ''}`} style={{ animationDelay: `${(dealing ? DEAL - 520 : 0) + Math.min(i, 9) * 55}ms`, animationPlayState: hold ? 'paused' : undefined }}
             aria-label={`${name(x)}${ok ? ', oynamaq olar' : ''}`} aria-disabled={!ok} onPointerDown={down(x)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!dragged.current) tap(x, e.currentTarget); }}>
             {sprites ? <img src={sprites[x]} alt="" draggable={false} /> : <span className="ph" />}</button>;
         })}
@@ -200,8 +205,8 @@ export function TableScreen({ t }: { t: TableState }) {
     {drag && sprites && <img className="lift" ref={lift} src={sprites[drag.tile]} style={{ transform: `translate3d(${drag.x}px,${drag.y - 46}px,0) translate(-50%,-50%) scale(1.12)` }} alt="" />}
     {menu === 'say' && <Sheet close={() => setMenu(null)} title="Masaya de"><div className="emo">{EMOJI.map((e, i) => <button type="button" key={e} onClick={() => { table.say({ emoji: i }); setMenu(null); }}>{e}</button>)}</div><div className="phr">{PHRASES.map((p, i) => <button type="button" key={p} onClick={() => { table.say({ phrase: i }); setMenu(null); }}>{p}</button>)}</div></Sheet>}
     {menu === 'log' && <Sheet close={() => setMenu(null)} title="Gedişlər"><ol className="log">{t.log.slice().reverse().map(({ hand, ev }, i) => { const x = line(snap, ev); return x && <li key={t.log.length - i}><small>{hand}</small><span>{x[0]}</span>{x[1] && <b>{x[1]}</b>}</li>; })}</ol></Sheet>}
-    {menu === 'leave' && <Confirm title="Masadan çıxırsınız?" text={coach ? 'Dərsi sonra Qaydalar bölməsindən yenidən aça bilərsiniz.' : t.local ? 'Botla oyun dayanacaq.' : 'Yerinizə bot oynayacaq, 250 gümüş geri qaytarılmayacaq və reytinqiniz azala bilər.'} yes="Çıx" onYes={() => void table.leave()} close={() => setMenu(null)} />}
-    {result && snap.phase !== 'play' && sprites && (coach ? <Lesson /> : <Result t={t} sprites={sprites} />)}
+    {menu === 'leave' && <Confirm title={coach ? 'Dərsi keçirsiniz?' : 'Masadan çıxırsınız?'} text={coach ? 'Dərsi sonra ana səhifədən yenidən aça bilərsiniz.' : t.local ? 'Botla oyun dayanacaq.' : 'Yerinizə bot oynayacaq, 250 gümüş geri qaytarılmayacaq və reytinqiniz azala bilər.'} yes="Çıx" onYes={() => void table.leave()} close={() => setMenu(null)} />}
+    {result && snap.phase !== 'play' && sprites && (coach ? coach.done && <Lesson /> : <Result t={t} sprites={sprites} />)}
   </div>;
 }
 

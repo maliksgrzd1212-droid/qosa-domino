@@ -1,5 +1,6 @@
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_RULES, IllegalMove, newGame, nextHand, seatsOf, teamOf, type Action, type Game, type Mode, type Rng, type Rules } from '../shared/engine.ts';
+import { fold } from '../shared/az.ts';
 import { playOut, type Level } from '../shared/bot.ts';
 import { Table, type SeatInfo, type TableOpts } from '../shared/table.ts';
 import * as P from '../shared/proto.ts';
@@ -215,7 +216,7 @@ export class Hub {
 
   private auth = {
     profile: (u: UserRow, p: { name?: unknown; avatar?: unknown }) => {
-      if (p.name !== undefined) this.db.run('UPDATE users SET name=? WHERE id=?', nameOf(p.name), u.id);
+      if (p.name !== undefined) { const n = nameOf(p.name); this.db.run('UPDATE users SET name=?,find=? WHERE id=?', n, fold(n) || '?', u.id); }
       if (p.avatar !== undefined) this.db.run('UPDATE users SET avatar=? WHERE id=?', int(p.avatar, 0, P.AVATARS - 1, 'Avatar'), u.id);
       return this.db.me(u.id);
     },
@@ -376,6 +377,15 @@ export class Hub {
       this.db.run("INSERT OR IGNORE INTO friends VALUES(?,?,'sent')", u.id, t.id);
       this.push(t.id, { t: 'friends' });
       return 'sent';
+    },
+    /** Adın əvvəlinə və ya tam dost koduna görə. Bloklananlar və qadağalılar görünmür, kod cavabda qayıtmır. */
+    friendSearch: (u: UserRow, p: { q?: unknown }): P.PublicUser[] => {
+      this.throttle(`find:${u.id}`, 30, 60e3);
+      const raw = str(p.q, 16, 'Axtarış'), q = fold(raw);
+      if (q.length < 2) throw new Err('Ən azı 2 hərf yazın');
+      const code = this.db.get<{ id: string }>('SELECT id FROM users WHERE code=? AND banned=0', raw.toUpperCase());
+      const rows = this.db.all<{ id: string }>('SELECT id FROM users WHERE find>=? AND find<? AND banned=0 ORDER BY find,seen DESC LIMIT 40', q, q + '\uffff');
+      return [...new Set([...(code ? [code.id] : []), ...rows.map((r) => r.id)])].filter((id) => id !== u.id && !this.blocked(u.id, id)).slice(0, 20).map((id) => this.publicUser(id, u.id));
     },
     friendAnswer: (u: UserRow, p: { id?: unknown; ok?: unknown }) => {
       const id = str(p.id, 20, 'Oyunçu');

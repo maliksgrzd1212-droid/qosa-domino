@@ -15,25 +15,55 @@ function ac(): AudioContext | null {
     const c = ctx.createDynamicsCompressor(); out.connect(c); c.connect(ctx.destination);
   }
   if (ctx.state === 'suspended') void ctx.resume();
+  mixed ??= mixdown(ctx.sampleRate);
   return ctx;
 }
 addEventListener('pointerdown', () => ac(), { passive: true });
 
-export function clack(power = 1) {
-  const c = ac(); if (!c) return;
-  const t = c.currentTime, n = c.createBufferSource(), b = c.createBuffer(1, c.sampleRate * 0.09, c.sampleRate), d = b.getChannelData(0);
+export function clack(power = 1) { const c = ac(); if (c) knock(c, out, c.currentTime, power); }
+/** Daşın daşa və ya masaya dəyməsi: üç rezonans və qısa taxta gumbultusu */
+function knock(c: BaseAudioContext, to: AudioNode, t: number, power: number, pitch = 1, body = 1) {
+  const n = c.createBufferSource(), b = c.createBuffer(1, c.sampleRate * 0.09, c.sampleRate), d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (c.sampleRate * 0.0045));
   n.buffer = b;
-  const v = 0.94 + Math.random() * 0.12;
+  const v = (0.94 + Math.random() * 0.12) * pitch;
   for (const [f, q, g] of [[2350, 9, 1.5], [3900, 12, 0.8], [980, 5, 1.1]]) {
     const k = c.createBiquadFilter(); k.type = 'bandpass'; k.frequency.value = f * v; k.Q.value = q;
-    const a = c.createGain(); a.gain.value = g * power; n.connect(k); k.connect(a); a.connect(out);
+    const a = c.createGain(); a.gain.value = g * power; n.connect(k); k.connect(a); a.connect(to);
   }
   n.start(t);
+  if (!body) return;
   const o = c.createOscillator(), a = c.createGain();
   o.frequency.setValueAtTime(170 * v, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.07);
-  a.gain.setValueAtTime(0.5 * power, t); a.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-  o.connect(a); a.connect(out); o.start(t); o.stop(t + 0.12);
+  a.gain.setValueAtTime(0.5 * power * body, t); a.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  o.connect(a); a.connect(to); o.start(t); o.stop(t + 0.12);
+}
+/** Qarışdırmanın səsi əvvəlcədən stereo yazılır: iki əl iki tərəfdən, sürünmə, daş şaqqıltısı və otağın əks-sədası. Oyun vaxtı telefon yalnız hazır yazını çalır. */
+let mixed: Promise<AudioBuffer> | null = null;
+function mixdown(rate: number): Promise<AudioBuffer> {
+  const L = 3.7, c = new OfflineAudioContext(2, Math.ceil(rate * L), rate), dry = c.createGain(), wet = c.createConvolver(), wg = c.createGain();
+  const ir = c.createBuffer(2, Math.ceil(rate * 0.42), rate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (rate * 0.07)); }
+  wet.buffer = ir; wg.gain.value = 0.16; dry.connect(c.destination); dry.connect(wet); wet.connect(wg); wg.connect(c.destination);
+  const noise = c.createBuffer(1, Math.ceil(rate * 2), rate), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  for (const side of [1, -1]) {
+    const pan = c.createStereoPanner(); pan.pan.value = side * 0.55; pan.connect(dry);
+    // Daşların arxası xalçada sürünür: hər yarım dairədə güclənib zəifləyir
+    for (const [f, q, g] of [[620, 0.9, 0.2], [2600, 1.2, 0.07]]) {
+      const n = c.createBufferSource(); n.buffer = noise; n.loop = true;
+      const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q;
+      const a = c.createGain(); a.gain.setValueAtTime(0, 0.5);
+      for (let i = 0; i <= 44; i++) { const x = i / 44, w = Math.sin(Math.PI * x) ** 0.4; a.gain.linearRampToValueAtTime(g * w * (0.55 + 0.45 * Math.sin(x * Math.PI * 9.2 + (side > 0 ? 0 : Math.PI))), 0.55 + x * 1.85); }
+      n.connect(b); b.connect(a); a.connect(pan); n.start(0, side > 0 ? 0 : 0.7); n.stop(2.6);
+    }
+    for (let t = 0.6; t < 2.38; t += 0.022 + Math.random() * 0.046) {
+      const beat = 0.6 + 0.4 * Math.sin(((t - 0.6) / 1.76) * Math.PI * 9.2 + (side > 0 ? 0 : Math.PI));
+      knock(c, pan, t, (0.08 + Math.random() ** 2 * 0.4) * beat, 0.82 + Math.random() * 0.5, 0.35);
+    }
+  }
+  // Daşlar yerlərə paylanır və əldə düzülür
+  for (let i = 0; i < 14; i++) knock(c, dry, 2.62 + i * 0.045 + Math.random() * 0.012, 0.26 + Math.random() * 0.2, 0.95 + (i % 3) * 0.08);
+  return c.startRendering();
 }
 function pluck(f: number, at: number, g = 0.35) {
   const c = ac(); if (!c) return;
@@ -72,8 +102,12 @@ export const sfx = {
   lose() { [5, 4, 2, 0].forEach((i, k) => pluck(SHUR[i] / 2, k * 0.17, 0.35)); },
   tap() { clack(0.25); },
   msg() { pluck(523.3, 0, 0.2); },
-  /** Əl daşları sürüyür: sıx, qeyri-bərabər tıqqıltı, sonda paylama */
-  shuffle() { for (let i = 0; i < 24; i++) setTimeout(() => clack(0.12 + Math.random() * 0.3), 560 + i * 54 + Math.random() * 40); for (let i = 0; i < 6; i++) setTimeout(() => clack(0.4), 2080 + i * 70); },
+  /** İki əl daşları sürüyür, sonda paylama */
+  shuffle() {
+    const c = ac(); if (!c) return;
+    const at = c.currentTime;
+    void (mixed ??= mixdown(c.sampleRate)).then((b) => { const late = c.currentTime - at; if (late > 2.5) return; const n = c.createBufferSource(), g = c.createGain(); g.gain.value = 1.25; n.buffer = b; n.connect(g); g.connect(out); n.start(0, late); }, () => { mixed = null; });
+  },
 };
 export function buzz(s: 'light' | 'medium' | 'heavy' = 'light') {
   if (!prefs.haptic) return;

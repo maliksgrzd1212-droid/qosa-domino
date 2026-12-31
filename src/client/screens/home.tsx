@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_RULES, seatsOf, type Game, type Mode, type Rules } from '../../shared/engine.ts';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { DEFAULT_RULES, seatsOf, type Mode, type Rules } from '../../shared/engine.ts';
 import type { Level } from '../../shared/bot.ts';
 import { AVATARS, ENTRY, LEAGUES, REFUND, type FriendRow, type LobbyRow } from '../../shared/proto.ts';
 import { api, back, go, net, run, set, setGame, signedIn, startLesson, startLocal, tab, toast, useStore } from '../store.ts';
 import { LS, native, serverUrl, setServer } from '../net.ts';
-import { buzz } from '../sound.ts';
+import { Art, ART, festive } from '../art.tsx';
+import { nth } from '../../shared/az.ts';
+import { buzz, sfx } from '../sound.ts';
 import { renderHero } from '../three/scene.ts';
-import { Avatar, Btn, Empty, GAME, Gold, Icon, Loading, MODE, num, Page, Seg, share, Sheet, Silver, Toggle, useLoad } from '../ui.tsx';
+import { Avatar, Btn, Empty, GAME, Gold, Icon, level, Loading, MODE, num, Page, rank, Seg, share, Sheet, short, Silver, Toggle, useLoad, XP } from '../ui.tsx';
 
 function Hero() {
   const c = useRef<HTMLCanvasElement>(null);
@@ -54,34 +56,55 @@ function GoogleButton({ id }: { id: string }) {
 
 export function Purse() {
   const me = useStore((s) => s.me); if (!me) return null;
-  return <button type="button" className="purse" onClick={() => tab({ n: 'shop' })} aria-label={`${me.silver} gümüş, ${me.gold} qızıl. Mağazanı aç`}><span><Silver />{num(me.silver)}</span><span><Gold />{num(me.gold)}</span></button>;
+  return <button type="button" className="purse" onClick={() => tab({ n: 'shop' })} aria-label={`${me.silver} gümüş, ${me.gold} qızıl. Mağazanı aç`}><span><Silver />{short(me.silver)}</span><span><Gold />{short(me.gold)}</span></button>;
 }
+const Go = () => <Icon n="next" s={20} />;
+const days = (ms: number) => { const h = Math.max(1, Math.floor(ms / 36e5)); return h >= 24 ? `${Math.floor(h / 24)} gün qalıb` : `${h} saat qalıb`; };
 
+/** Arena: kim olduğum, nə oynadığım və növbəti məqsədim bir baxışda */
 export function Home() {
-  const me = useStore((s) => s.me)!, game = useStore((s) => s.game), [mode, setMode] = useState<Mode>((LS.get('qosa.mode') as Mode) || '2'), [busy, setBusy] = useState(false);
+  const me = useStore((s) => s.me)!, game = useStore((s) => s.game), [more, setMore] = useState(false);
   const r = me.ratings[game], n = useStore((s) => s.news), news = n && LS.get('qosa.news') !== String(n.id) ? n : null;
   const fresh = !LS.get('qosa.lesson') && me.ratings.telefon.games + me.ratings.d101.games === 0;
-  const quick = async () => { setBusy(true); await run(api('quick', { game, mode })); setBusy(false); };
-  return <section className="page home">
-    <header className="bar"><button type="button" className="mecard" onClick={() => tab({ n: 'profile' })}><Avatar i={me.avatar} s={42} /><span><b>{me.name}</b><small>{LEAGUES[me.league]} liqası</small></span></button><Purse /></header>
-    <div className="scroll">
-      <div className="hero"><Hero /></div>
-      {news && <div className="news" role="status"><Icon n="star" /><p>{news.text}</p><button type="button" aria-label="Elanı bağla" onClick={() => { LS.set('qosa.news', String(news.id)); set({ news: null }); }}><Icon n="close" s={18} /></button></div>}
-      <div className="games" role="radiogroup" aria-label="Oyun">
-        {(['telefon', 'd101'] as Game[]).map((g) => <button type="button" key={g} role="radio" aria-checked={game === g} onClick={() => { buzz('medium'); setGame(g); }}><b>{g === 'telefon' ? '365' : '101'}</b><small>{g === 'telefon' ? 'Telefon' : 'Klassik'}</small></button>)}
-      </div>
-      <Seg v={mode} set={(m) => { LS.set('qosa.mode', m); setMode(m); }} o={MODES} label="Oyunçu sayı" />
-      <Btn kind="tile" cls="wide main" disabled={busy} onClick={() => void quick()} label={`Rəqib tap, giriş ${ENTRY} gümüş`}>Rəqib tap<span className="fee"><Silver s={17} />{ENTRY}</span></Btn>
-      {fresh && <button type="button" className="strip lesson" onClick={() => startLesson()}><Icon n="play" /><span className="grow"><b>Oynamağı öyrən</b><small>Əsl masada 9 gedişlik dərs</small></span></button>}
-      <div className="trio">
-        <Btn onClick={() => go({ n: 'create' })}><Icon n="lock" />Dostla masa</Btn>
-        <Btn onClick={() => go({ n: 'lobby' })}><Icon n="table" />Açıq masalar</Btn>
-        <Btn onClick={() => go({ n: 'create', bot: true })}><Icon n="bot" />Botla oyna</Btn>
-      </div>
-      <button type="button" className="strip" onClick={() => go({ n: 'leaders' })}><Icon n="bars" /><span><b>{r.rating}</b> reytinq</span><span><b>{r.games}</b> oyun</span><span><b>{r.games ? Math.round((r.wins / r.games) * 100) : 0}%</b> qələbə</span></button>
-      <button type="button" className="strip" onClick={() => go({ n: 'league' })}><Icon n="star" /><span className="grow">Həftəlik liqa</span><b>{LEAGUES[me.league]}</b></button>
+  const [lg] = useLoad(() => api('league', {}), [me.league, me.xp]), [ts] = useLoad(() => api('tours', { game }), [game]);
+  const mine = lg?.rows.find((x) => x.me), open = ts?.find((t) => t.status === 'open'), lv = level(me.xp), in_ = me.xp % XP;
+  return <section className="page home"><div className="scroll">
+    <div className="cut hero-card">
+      <div className="me"><button type="button" className="frame" aria-label="Profili aç" onClick={() => tab({ n: 'profile' })}><Avatar i={me.avatar} s={58} /></button>
+        <div className="grow"><h1>{me.name}</h1><div className="purses"><button type="button" onClick={() => tab({ n: 'shop' })} aria-label={`${me.silver} gümüş. Artır`}><Silver s={20} /><b>{short(me.silver)}</b><i><Icon n="plus" s={14} /></i></button><button type="button" onClick={() => tab({ n: 'shop' })} aria-label={`${me.gold} qızıl. Artır`}><Gold s={20} /><b>{short(me.gold)}</b><i><Icon n="plus" s={14} /></i></button></div></div>
+        <button type="button" className="stat" aria-expanded={more} aria-label="Statistika" onClick={() => { buzz(); setMore(!more); }}><Icon n="chart" s={20} /><Icon n="down" s={14} /></button></div>
+      {more && <dl className="stats"><div><dt>Oyun</dt><dd>{r.games}</dd></div><div><dt>Qələbə</dt><dd>{r.wins}</dd></div><div><dt>Faiz</dt><dd>{r.games ? Math.round((r.wins / r.games) * 100) : 0}%</dd></div><div><dt>Dominant</dt><dd>{r.dominants}</dd></div></dl>}
+      <div className="lg"><Art n="liqa" s={46} /><span className="grow"><b>{LEAGUES[me.league]} liqası</b><small>{lg ? `${mine ? `${nth(mine.rank)} yer, ` : ''}${days(lg.endsAt - Date.now())}` : 'Həftəlik yarış'}</small></span><Btn kind="teal" onClick={() => go({ n: 'league' })}>Bax</Btn></div>
     </div>
-  </section>;
+    {news && <div className="news" role="status"><Icon n="star" s={20} /><p>{news.text}</p><button type="button" aria-label="Elanı bağla" onClick={() => { LS.set('qosa.news', String(news.id)); set({ news: null }); }}><Icon n="close" s={18} /></button></div>}
+    <button type="button" className="cut game" onClick={() => { buzz('medium'); setGame(game === 'telefon' ? 'd101' : 'telefon'); }} aria-label={`${GAME[game]} seçilib. Oyunu dəyiş`}><Art n={game === 'telefon' ? 'dominolar' : 'yuzbir'} s={66} key={game} /><span className="grow"><b>{GAME[game]}</b><em className="live">Aktiv oyun</em></span><span className="pill">Dəyiş<Icon n="swap" s={17} /></span></button>
+    <div className="duo"><button type="button" className="cut row" onClick={() => go({ n: 'rules' })}><Art n="kitab" s={46} /><span className="grow"><b>Qaydalar</b><small>Xal, açılış, bağlı əl</small></span><Go /></button>
+      <button type="button" className={'cut box' + (fresh ? ' hot' : '')} onClick={() => startLesson()}><Art n="telefon" s={44} /><small>{fresh ? 'Öyrən' : 'Dərs'}</small></button></div>
+    <div className="duo"><button type="button" className="cut level" style={{ '--img': `url(${ART.banner})` } as CSSProperties} onClick={() => go({ n: 'achievements' })}><b className="big">{nth(lv)} səviyyə</b><small>{`Növbətiyə ${XP - in_} XP qalıb`}</small>
+      <span className="bar20" role="img" aria-label={`${in_} / ${XP} XP`}>{Array.from({ length: 20 }, (_, i) => <i key={i} className={i < in_ / (XP / 20) ? 'on' : ''} />)}</span><span className="ends"><span>{in_} XP</span><span>{XP} XP</span></span></button>{festive() && <Art n="yolka" s={112} cls="yolka" />}</div>
+    <div className="duo rev"><button type="button" className="cut box" aria-label={`${me.cups} kubok`} onClick={() => go({ n: 'achievements' })}><Art n="kubok" s={48} /><strong>{me.cups}</strong></button>
+      <button type="button" className="cut row" onClick={() => go({ n: 'tours' })}><span className="grow"><b>Turnirlər</b>{open ? <em className="live">Qeydiyyat açıqdır</em> : <small>8 oyunçu, bir çempion</small>}</span>{open && <small>{open.players.length}/{open.size}</small>}<Go /></button></div>
+    <button type="button" className="cut row" onClick={() => go({ n: 'leaders' })}><Art n="tac" s={50} /><span className="grow"><b>Reytinq</b><small>{rank(r.rating)} dərəcəsi</small></span><strong className="xal">{num(r.rating)} xal</strong><Go /></button>
+  </div></section>;
+}
+
+/** Alt paneldəki «Oyun»: bütün oyuna giriş yolları bir vərəqdə */
+export function PlaySheet() {
+  const game = useStore((s) => s.game), [mode, setMode] = useState<Mode>((LS.get('qosa.mode') as Mode) || '2'), [busy, setBusy] = useState(false), ref = useRef<HTMLDivElement>(null);
+  const close = () => set({ play: false }), y0 = useRef(0);
+  useEffect(() => { ref.current?.focus(); const k = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  const quick = async () => { setBusy(true); await run(api('quick', { game, mode })); setBusy(false); };
+  return <div className="shade playing" onClick={(e) => { if (e.target === e.currentTarget) close(); }}><div className="playsheet" role="dialog" aria-modal="true" aria-label="Oyun" tabIndex={-1} ref={ref} onTouchStart={(e) => { y0.current = e.touches[0].clientY; }} onTouchEnd={(e) => { if (e.changedTouches[0].clientY - y0.current > 90 && !ref.current!.scrollTop) close(); }}>
+    <i className="grab" />
+    <Seg v={game} set={setGame} o={[['telefon', 'Telefon 365'], ['d101', '101']]} label="Oyun" />
+    <div className="gold"><div className="ghead"><h2>Rəqib tap</h2><button type="button" aria-label="Oyunun qaydaları" onClick={() => go({ n: 'rules' })}><Icon n="info" s={22} /></button><button type="button" aria-label="Ayarlar" onClick={() => go({ n: 'settings' })}><Icon n="gear" s={22} /></button></div>
+      <p>Oyun haqqı həm udandan, həm də uduzandan alınır. Nəticəyə görə gümüş qazanılmır.</p>
+      <div className="modes" role="radiogroup" aria-label="Oyunçu sayı">{MODES.map(([m, t]) => <button type="button" key={m} role="radio" aria-checked={mode === m} onClick={() => { buzz(); LS.set('qosa.mode', m); setMode(m); }}>{t}</button>)}</div>
+      <div className="pay"><div className="dep"><span>Depozit <b>{ENTRY}</b><Silver s={18} /></span><div><span><b>{ENTRY - REFUND}<Silver s={15} /></b>oyun haqqı</span><span><b>{REFUND}<Silver s={15} /></b>sonda qayıdır</span></div></div>
+        <button type="button" className="oyna" disabled={busy} onClick={() => { sfx.tap(); buzz('heavy'); void quick(); }}>Oyna</button></div></div>
+    <div className="three">{([['qapi', 'Açıq oyunlar', 'Masaya qoşul', { n: 'lobby' }], ['bot', 'Botla məşq', 'İnternetsiz', { n: 'create', bot: true }], ['yarat', 'Oyun yarat', 'Öz qaydalarınla', { n: 'create' }]] as const).map(([a, t, d, to]) => <button type="button" className="cut" key={t} onClick={() => { buzz(); go(to); }}><Art n={a} s={92} /><b>{t}</b><small>{d}</small></button>)}</div>
+    <button type="button" className="bylink" onClick={() => go({ n: 'join' })}><Icon n="lock" s={18} />Dostun parolu ilə gir</button>
+  </div></div>;
 }
 
 export function RuleForm({ r, set }: { r: Rules; set: (r: Rules) => void }) {
@@ -103,7 +126,7 @@ export function Create({ bot }: { bot?: boolean }) {
   const game = useStore((s) => s.game), [r, setR] = useState<Rules>(() => { try { return { ...DEFAULT_RULES, ...JSON.parse(LS.get('qosa.rules') ?? '{}'), game }; } catch { return { ...DEFAULT_RULES, game }; } }), [pw, setPw] = useState(true), [lv, setLv] = useState<Level>('medium'), [busy, setBusy] = useState(false);
   const save = () => { LS.set('qosa.rules', JSON.stringify(r)); setGame(r.game); };
   const ok = async () => { save(); if (bot) { back(); startLocal(r, lv); return; } setBusy(true); if (await run(api('create', { rules: r, password: pw }))) back(); setBusy(false); };
-  return <Page title={bot ? 'Botla oyun' : 'Masa qur'} foot={<><Btn kind="tile" cls="wide" disabled={busy} onClick={() => void ok()}>{bot ? 'Başla' : 'Masanı qur'}</Btn><small>{bot ? 'İnternetsiz də işləyir. Reytinq və gümüş dəyişmir.' : `Giriş ${ENTRY} gümüş. Oyunu bitirən hər kəsə ${REFUND} qayıdır.`}</small></>}>
+  return <Page title={bot ? 'Botla məşq' : 'Oyun yarat'} foot={<><Btn kind="tile" cls="wide" disabled={busy} onClick={() => void ok()}>{bot ? 'Başla' : 'Masanı qur'}</Btn><small>{bot ? 'İnternetsiz də işləyir. Reytinq və gümüş dəyişmir.' : `Giriş ${ENTRY} gümüş. Oyunu bitirən hər kəsə ${REFUND} qayıdır.`}</small></>}>
     {bot ? <><h3>Çətinlik</h3><Seg v={lv} set={setLv} o={[['easy', 'Asan'], ['medium', 'Orta'], ['hard', 'Çətin']]} label="Çətinlik" /></> : <><h3>Kim qoşula bilər</h3><Seg v={pw ? 1 : 0} set={(x) => setPw(!!x)} o={[[1, 'Parolla'], [0, 'Hamı']]} label="Kim qoşula bilər" />{pw && <p className="hint">Dostunuz 5 işarəli parolla girir. Parollu masada səsli danışmaq olar.</p>}<Btn onClick={() => go({ n: 'join' })} cls="wide"><Icon n="lock" s={20} />Mənə parol göndərilib</Btn></>}
     <RuleForm r={r} set={setR} /></Page>;
 }
@@ -117,7 +140,7 @@ export function Lobby() {
   const [rows, err, again] = useLoad<LobbyRow[]>(() => api('lobby', { game }), [game]);
   useEffect(() => { const h = setInterval(again, 4000); return () => clearInterval(h); }, []);
   const l = rows?.filter((r) => m === 'all' || r.rules.mode === m);
-  return <Page title="Açıq masalar" foot={<Btn kind="tile" cls="wide" onClick={() => go({ n: 'create' })}>Öz masanı qur</Btn>}>
+  return <Page title="Açıq oyunlar" foot={<Btn kind="tile" cls="wide" onClick={() => go({ n: 'create' })}>Öz masanı qur</Btn>}>
     <Seg v={game} set={setGame} o={[['telefon', 'Telefon 365'], ['d101', '101']]} label="Oyun" />
     <Seg v={m} set={setM} o={[['all', 'Hamısı'], ['2', '2'], ['3', '3'], ['4', '4'], ['2x2', '2×2']]} label="Oyunçu sayı" />
     {err && <Empty>{err}</Empty>}{!l && !err && <Loading />}

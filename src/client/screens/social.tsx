@@ -3,6 +3,7 @@ import { AD_BELOW, AD_SECONDS, AD_SILVER, AVATARS, GOLD_PACKS, LEAGUES, SILVER_P
 import type { Game } from '../../shared/engine.ts';
 import { api, go, loadUnread, run, set, setGame, signedOut, startLesson, toast, useStore } from '../store.ts';
 import { nth } from '../../shared/az.ts';
+import { Art } from '../art.tsx';
 import { gfx, setGfx } from '../quality.ts';
 import { prefs, setPref } from '../sound.ts';
 import { Avatar, Btn, Confirm, Empty, GAME, Gold, Icon, Loading, MODE, num, Page, Seg, share, Sheet, signed, Silver, Toggle, useLoad, useSprites } from '../ui.tsx';
@@ -11,18 +12,37 @@ import { Purse, ServerSheet } from './home.tsx';
 const GameSeg = () => { const g = useStore((s) => s.game); return <Seg v={g} set={setGame} o={[['telefon', 'Telefon 365'], ['d101', '101']]} label="Oyun" />; };
 const when = (t: number) => { const d = new Date(t), p = (n: number) => String(n).padStart(2, '0'), h = `${p(d.getHours())}:${p(d.getMinutes())}`; return d.toDateString() === new Date().toDateString() ? h : `${p(d.getDate())}.${p(d.getMonth() + 1)} ${h}`; };
 
+type FTab = 'mine' | 'asks' | 'find';
 export function Friends() {
-  const rev = useStore((s) => s.friendsRev), dm = useStore((s) => s.dm), me = useStore((s) => s.me)!, [code, setCode] = useState('');
-  const [d, err, again] = useLoad(() => api('friends', {}), [rev, dm?.msg.id]);
-  const add = async () => { const r = await run(api('friendAdd', { code })); if (r) { toast(r === 'friends' ? 'Artıq dostsunuz' : 'Dostluq sorğusu göndərildi'); setCode(''); again(); } };
+  const rev = useStore((s) => s.friendsRev), dm = useStore((s) => s.dm), [t, setT] = useState<FTab>('mine');
+  const [d, err, again] = useLoad(() => api('friends', {}), [rev, dm?.msg.id]), n = d?.incoming.length ?? 0;
+  const answer = async (id: string, ok: boolean) => { await run(api('friendAnswer', { id, ok })); again(); void loadUnread(); };
   return <Page title="Dostlar" right={<Purse />}>
-    <div className="mycode"><span><small>Sizin kodunuz</small><b>{me.code}</b></span><Btn onClick={async () => { const r = await share('Qoşa', `Qoşa dominoda məni dostlara əlavə et. Kodum: ${me.code}`); if (r === 'copied') toast('Kod kopyalandı'); }}><Icon n="share" s={20} />Göndər</Btn></div>
-    <form className="inline" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) void add(); }}><input value={code} maxLength={6} placeholder="Dostun kodu" aria-label="Dostun kodu" autoCapitalize="characters" autoComplete="off" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} /><Btn kind="teal" disabled={code.length !== 6} onClick={() => void add()}>Əlavə et</Btn></form>
-    {err && <Empty>{err}</Empty>}{!d && !err && <Loading />}
-    {!!d?.incoming.length && <><h3>Sizə sorğu göndərənlər</h3><div className="cards">{d.incoming.map((f) => <div className="tcard" key={f.id}><Avatar i={f.avatar} s={40} /><b className="grow">{f.name}</b><button type="button" className="round" aria-label="Rədd et" onClick={async () => { await run(api('friendAnswer', { id: f.id, ok: false })); again(); void loadUnread(); }}><Icon n="close" s={18} /></button><Btn kind="teal" onClick={async () => { await run(api('friendAnswer', { id: f.id, ok: true })); again(); void loadUnread(); }}>Qəbul et</Btn></div>)}</div></>}
-    {d && <><h3>Dostlarım</h3>{!d.friends.length && <Empty>Hələ dostunuz yoxdur. Kodunuzu göndərin və ya dostun kodunu yuxarıda yazın.</Empty>}<div className="cards">{d.friends.map((f) => <button type="button" className="tcard" key={f.id} onClick={() => go({ n: 'chat', id: f.id })}><span className={'dot' + (f.online ? ' on' : '')}><Avatar i={f.avatar} s={42} /></span><span className="grow"><b>{f.name}</b><small>{f.last ?? (f.online ? 'oyundadır' : 'oyunda deyil')}</small></span>{f.unread > 0 && <em className="badge">{f.unread}</em>}<Icon n="chat" s={20} /></button>)}</div></>}
-    {!!d?.sent.length && <><h3>Cavab gözləyənlər</h3><div className="cards">{d.sent.map((f) => <div className="tcard" key={f.id}><Avatar i={f.avatar} s={36} /><span className="grow">{f.name}</span><Btn kind="quiet" onClick={async () => { await run(api('friendRemove', { id: f.id })); again(); }}>Geri götür</Btn></div>)}</div></>}
+    <Seg v={t} set={setT} o={[['mine', d?.friends.length ? `Dostlar (${d.friends.length})` : 'Dostlar'], ['asks', n ? `Sorğular (${n})` : 'Sorğular'], ['find', 'Axtar']]} label="Bölmə" />
+    {t !== 'find' && err && <Empty>{err}</Empty>}{t !== 'find' && !d && !err && <Loading />}
+    {t === 'mine' && d && (d.friends.length ? <div className="cards">{d.friends.map((f) => <button type="button" className="tcard" key={f.id} onClick={() => go({ n: 'chat', id: f.id })}><span className={'dot' + (f.online ? ' on' : '')}><Avatar i={f.avatar} s={44} /></span><span className="grow"><b>{f.name}</b><small>{f.last ?? (f.online ? 'oyundadır' : 'oyunda deyil')}</small></span>{f.unread > 0 && <em className="badge">{f.unread}</em>}<Icon n="chat" s={20} /></button>)}</div>
+      : <div className="empty"><Art n="dostlar" s={120} /><p>Hələ dostunuz yoxdur. Adla və ya kodla tapın, birlikdə oynayın.</p><Btn kind="tile" onClick={() => setT('find')}>Dost axtar</Btn></div>)}
+    {t === 'asks' && d && <>{!n && !d.sent.length && <Empty>Gözləyən sorğu yoxdur.</Empty>}
+      {n > 0 && <><h3>Sizə göndərilənlər</h3><div className="cards">{d.incoming.map((f) => <div className="tcard" key={f.id}><Avatar i={f.avatar} s={42} /><span className="grow"><b>{f.name}</b><small>{f.ratings.telefon.rating} reytinq</small></span><button type="button" className="round" aria-label={`${f.name}: rədd et`} onClick={() => void answer(f.id, false)}><Icon n="close" s={18} /></button><Btn kind="teal" onClick={() => void answer(f.id, true)}>Qəbul et</Btn></div>)}</div></>}
+      {!!d.sent.length && <><h3>Cavab gözləyənlər</h3><div className="cards">{d.sent.map((f) => <div className="tcard" key={f.id}><Avatar i={f.avatar} s={42} /><b className="grow">{f.name}</b><Btn kind="quiet" onClick={async () => { await run(api('friendRemove', { id: f.id })); again(); }}>Geri götür</Btn></div>)}</div></>}</>}
+    {t === 'find' && <Find rev={rev} />}
   </Page>;
+}
+/** Ada və ya dost koduna görə axtarış. Yazmağı dayandırandan sonra gedir ki, hər hərfdə sorğu olmasın. */
+function Find({ rev }: { rev: number }) {
+  const me = useStore((s) => s.me)!, [q, setQ] = useState(''), [r, setR] = useState<PublicUser[] | null>(null), [busy, setBusy] = useState(false), [n, again] = useState(0), v = q.trim();
+  useEffect(() => {
+    if (v.length < 2) { setR(null); setBusy(false); return; }
+    let on = true; setBusy(true);
+    const h = setTimeout(() => { api('friendSearch', { q: v }).then((x) => { if (on) setR(x); }, (e: Error) => { if (on) toast(e.message, true); }).finally(() => { if (on) setBusy(false); }); }, 320);
+    return () => { on = false; clearTimeout(h); };
+  }, [v, rev, n]);
+  const copy = async () => { try { await navigator.clipboard.writeText(me.code); toast('Kod kopyalandı'); } catch { toast(`Kodunuz: ${me.code}`); } };
+  const add = async (u: PublicUser) => { const x = await run(u.friend === 'incoming' ? api('friendAnswer', { id: u.id, ok: true }).then(() => 'friends' as const) : api('friendAdd', { id: u.id })); if (x) { toast(x === 'friends' ? `${u.name} artıq dostunuzdur` : 'Dostluq sorğusu göndərildi'); again((k) => k + 1); void loadUnread(); } };
+  return <>
+    <label className="find"><Icon n="search" s={21} /><input value={q} maxLength={16} placeholder="Ad və ya dost kodu" aria-label="Ad və ya dost kodu" type="search" enterKeyHint="search" autoCorrect="off" autoComplete="off" onChange={(e) => setQ(e.target.value)} /></label>
+    {v.length >= 2 && (r?.length ? <div className="cards">{r.map((u) => <div className="tcard" key={u.id}><button type="button" className="who2" aria-label={`${u.name}: profil`} onClick={() => go({ n: 'user', id: u.id })}><span className={'dot' + (u.online ? ' on' : '')}><Avatar i={u.avatar} s={44} /></span><span className="grow"><b>{u.name}</b><small>{u.ratings.telefon.rating} reytinq, {LEAGUES[u.league]}</small></span></button>{u.friend === 'friends' ? <small>Dostunuz</small> : u.friend === 'sent' ? <small>Göndərilib</small> : <Btn kind="teal" onClick={() => void add(u)}>{u.friend === 'incoming' ? 'Qəbul et' : 'Əlavə et'}</Btn>}</div>)}</div> : busy || !r ? <Loading /> : <Empty>«{v}» tapılmadı. Adın əvvəlini və ya 6 işarəli kodu yazın.</Empty>)}
+    <div className="cut codecard"><p>Eyni adda bir neçə oyunçu ola bilər. Dost kodu isə yalnız bir nəfərindir: kodunuzu dostunuza göndərin, sizi dərhal tapsın.</p><div className="mycode"><span><small>Sizin kodunuz</small><b>{me.code}</b></span><button type="button" className="round" aria-label="Kodu göndər" onClick={async () => { const x = await share('Qoşa', `Qoşa dominoda məni dostlara əlavə et. Kodum: ${me.code}`); if (x === 'copied') toast('Kod kopyalandı'); }}><Icon n="share" s={20} /></button><Btn kind="teal" onClick={() => void copy()}><Icon n="copy" s={18} />Kopyala</Btn></div></div></>;
 }
 export function Chat({ id }: { id: string }) {
   const dm = useStore((s) => s.dm), me = useStore((s) => s.me)!, [u] = useLoad<PublicUser>(() => api('user', { id }), [id]);
@@ -106,7 +126,7 @@ export function Shop() {
 export function Tours() {
   const g = useStore((s) => s.game), live = useStore((s) => s.tours), [r, err, again] = useLoad(() => api('tours', { game: g }), [g, live]);
   useEffect(() => { const h = setInterval(again, 5000); return () => clearInterval(h); }, []);
-  return <Page title="Turnir" right={<Purse />}><GameSeg /><p className="hint">8 oyunçu, təkbətək, uduzan çıxır. Çempiona kubok yazılır.</p>{err ? <Empty>{err}</Empty> : !r ? <Loading /> : <div className="cards">{r.map((t) => <TourCard t={live[t.id]?.status === t.status ? { ...t, ...live[t.id] } : t} key={t.id} />)}</div>}</Page>;
+  return <Page title="Turnirlər" right={<Purse />}><GameSeg /><p className="hint">8 oyunçu, təkbətək, uduzan çıxır. Çempiona kubok yazılır.</p>{err ? <Empty>{err}</Empty> : !r ? <Loading /> : <div className="cards">{r.map((t) => <TourCard t={live[t.id]?.status === t.status ? { ...t, ...live[t.id] } : t} key={t.id} />)}</div>}</Page>;
 }
 function TourCard({ t }: { t: TourView }) {
   return <article className={'tour ' + t.status}><div className="grow"><b>{t.status === 'open' ? 'Qeydiyyat açıqdır' : t.status === 'live' ? 'Oyunlar gedir' : `Çempion: ${t.champion}`}</b><small>{t.status === 'open' ? `${t.players.length}/${t.size} oyunçu, giriş ${t.fee} gümüş` : GAME[t.game]}</small></div>

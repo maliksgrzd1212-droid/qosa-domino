@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import url from '../media/el.glb?url';
 import { tier } from '../quality.ts';
 
@@ -15,11 +16,21 @@ function skin(): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); return t;
 }
 
+let model: Promise<THREE.Group> | null = null;
+/** Əl modelini bir dəfə yükləyir. Tətbiq açılanda çağırılır ki, elə birinci oyunda daşları əl qarışdırsın. */
+export function loadHands(): Promise<THREE.Group> {
+  return (model ??= new GLTFLoader().loadAsync(url).then((g) => g.scene as THREE.Group, (e) => { model = null; throw e; }));
+}
+
 /** Ovuc aşağı, barmaqlar +Y istiqamətində, mərkəz ovucun ortasıdır */
 export class Hand {
   root = new THREE.Group();
   private bones = new Map<string, { b: THREE.Object3D; q: THREE.Quaternion }>();
-  static async load(): Promise<Hand> { return new Hand((await new GLTFLoader().loadAsync(url)).scene); }
+  /** Sağ və sol əl. Sol əl sağın güzgü əksidir. */
+  static async pair(): Promise<[Hand, Hand]> {
+    const m = await loadHands(), r = new Hand(clone(m) as THREE.Group), l = new Hand(clone(m) as THREE.Group);
+    l.root.scale.x = -1; return [r, l];
+  }
   constructor(model: THREE.Group) {
     model.updateMatrixWorld(true);
     const at = (n: string) => model.getObjectByName(n)!.getWorldPosition(new THREE.Vector3());

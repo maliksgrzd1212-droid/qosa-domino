@@ -26,6 +26,8 @@ export interface S {
   dm: Extract<Push, { t: 'dm' }> | null; tours: Record<string, TourView>; replaced: boolean; news: News | null;
   /** Linklə gələn dəvət: giriş tamamlanan kimi masaya oturur */
   pending: string | null;
+  /** Oyun vərəqi açıqdır */
+  play: boolean;
 }
 /** `…/?m=PAROL` dəvət linki. Ünvandan silinir ki, səhifə yenilənəndə təkrar qoşulmasın. */
 function linkCode(): string | null {
@@ -37,7 +39,7 @@ function linkCode(): string | null {
 }
 let s: S = {
   boot: true, status: 'offline', me: null, config: null, game: (LS.get('qosa.game') as Game) === 'd101' ? 'd101' : 'telefon', stack: new URLSearchParams(location.search).has('effektler') ? [{ n: 'home' }, { n: 'show' }] : [{ n: 'home' }],
-  wait: null, table: null, bubbles: [], voiceOn: [], voice: false, invite: null, toasts: [], friendsRev: 0, unread: 0, dm: null, tours: {}, replaced: false, news: null, pending: linkCode(),
+  wait: null, table: null, bubbles: [], voiceOn: [], voice: false, invite: null, toasts: [], friendsRev: 0, unread: 0, dm: null, tours: {}, replaced: false, news: null, pending: linkCode(), play: false,
 };
 const subs = new Set<() => void>();
 export const get = () => s;
@@ -61,11 +63,11 @@ function slide(dir: 'in' | 'out' | 'tab', p: Partial<S>) {
   document.documentElement.dataset.nav = dir;
   d.startViewTransition(() => flushSync(() => set(p))).finished.catch(() => {});
 }
-export function go(r: Route) { slide('in', { stack: [...s.stack, r] }); try { history.pushState({ d: s.stack.length }, ''); } catch { /* çərçivədə */ } }
-export function tab(r: Route) { slide('tab', { stack: [r] }); }
+export function go(r: Route) { slide('in', { stack: [...s.stack, r], play: false }); try { history.pushState({ d: s.stack.length }, ''); } catch { /* çərçivədə */ } }
+export function tab(r: Route) { slide('tab', { stack: [r], play: false }); }
 export function back() { if (s.stack.length > 1) slide('out', { stack: s.stack.slice(0, -1) }); }
 export const hooks = { leaveAsk: () => {} };
-addEventListener('popstate', () => { if (s.table) { hooks.leaveAsk(); try { history.pushState({}, ''); } catch { /* */ } } else back(); });
+addEventListener('popstate', () => { if (s.play && !s.table) { set({ play: false }); return; } if (s.table) { hooks.leaveAsk(); try { history.pushState({}, ''); } catch { /* */ } } else back(); });
 
 /* ---------- Şəbəkə ---------- */
 export const net = new Net();
@@ -105,7 +107,7 @@ export async function toggleVoice() {
 function onTable(evs: Ev[], snap: Snap, local: boolean) {
   const old = s.table?.snap.id === snap.id ? s.table : null;
   if (!old) { closeVoice(); set({ bubbles: [] }); }
-  set({ wait: null, table: { snap, evs, seq: (old?.seq ?? 0) + 1, deadline: Date.now() + snap.left, local, reward: old?.reward ?? null, again: old?.again ?? null, coach: null, log: [...(old?.log ?? []), ...evs.map((ev) => ({ hand: snap.hand, ev }))].slice(-400) } });
+  set({ wait: null, play: false, table: { snap, evs, seq: (old?.seq ?? 0) + 1, deadline: Date.now() + snap.left, local, reward: old?.reward ?? null, again: old?.again ?? null, coach: null, log: [...(old?.log ?? []), ...evs.map((ev) => ({ hand: snap.hand, ev }))].slice(-400) } });
 }
 function bubble(b: Omit<Bubble, 'id'>) {
   const id = ++uid;
@@ -115,7 +117,7 @@ function bubble(b: Omit<Bubble, 'id'>) {
 net.onPush = (p) => {
   switch (p.t) {
     case 'table': if (!s.table?.local || s.table.coach) { tutor?.stop(); tutor = null; onTable(p.evs, p.snap, false); } break;
-    case 'wait': set({ wait: p.room }); if (p.reason) toast(p.reason, true); break;
+    case 'wait': set({ wait: p.room, ...(p.room ? { play: false } : {}) }); if (p.reason) toast(p.reason, true); break;
     case 'over': if (s.table?.snap.id === p.id) set({ table: { ...s.table, reward: p.reward, again: p.rematch ? { need: p.rematch, want: [], off: null } : null } }); closeVoice(); break;
     case 'say': bubble(p); sfx.msg(); break;
     case 'voice': void voice?.receive(p.from, p.data); break;

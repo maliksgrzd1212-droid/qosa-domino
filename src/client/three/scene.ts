@@ -10,7 +10,9 @@ import { Meter, PIXELS, SHADOW, tier } from '../quality.ts';
 const ease = (t: number) => 1 - (1 - t) ** 3;
 const smooth = (t: number) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
 /** Qarışdırma və paylamanın müddəti: server ilk növbəni bundan sonra başladır */
-export const DEAL = 2650;
+export const DEAL = 3250;
+/** Əllərin daşları buraxdığı an, saniyə */
+const MIX = 2.36;
 const VW = 12; // ekranın eni dünya vahidi ilə
 interface Tween { keep?: boolean; at: number; ms: number; f: (k: number) => void; done?: () => void }
 export interface Choice { key: string; plays: Play[]; end: End }
@@ -63,7 +65,7 @@ export class TableScene {
     if (tier() === 2) this.scene.add(this.glow);
     this.applyTier();
     this.resize();
-    if (!this.reduced) Hand.load().then((h) => { if (!this.dead) this.hand = h; }, () => { /* əl yüklənməsə, daşlar yenə qarışır */ });
+    if (!this.reduced) { this.armed = this.arm(); this.armed.catch(() => { /* əl yüklənməsə, daşlar yenə qarışır */ }); }
   }
   /** Telefonun gücünə uyğun piksel sıxlığı, kölgə və material */
   applyTier() {
@@ -234,16 +236,35 @@ export class TableScene {
     });
   }
 
-  private hand: Hand | null = null;
-  /** Daşlar üzüaşağı çevrilir, əl girib onları masada sürüyərək qarışdırır, sonra yerlərə paylanır */
-  deal(seats: { x: number; y: number }[]) {
+  /** Sağ və sol əl. Modellər və şeyderlər hazır olandan sonra dolur. */
+  private hands: Hand[] = [];
+  private armed: Promise<void> = Promise.resolve();
+  /** Əlləri yüklə və şeyderlərini əvvəlcədən yığ ki, ilk görünəndə kadr ilişməsin */
+  private async arm() {
+    const pair = await Hand.pair(); if (this.dead) return;
+    pair.forEach((h, i) => { h.pose(0); h.root.position.set(i ? -3 : 3, 0, -30); this.scene.add(h.root); });
+    try { await this.r.compileAsync(this.scene, this.cam); } catch { /* ilk kadrda yığılacaq */ }
+    if (this.dead) return;
+    this.stale = true; this.r.shadowMap.needsUpdate = this.sun.castShadow; this.r.render(this.scene, this.cam);
+    for (const h of pair) this.scene.remove(h.root);
+    this.hands = pair;
+  }
+  private dealing = 0;
+  /** Daşlar üzüaşağı çevrilir, iki əl girib onları masada dairəvi sürüyərək qarışdırır, sonra yerlərə paylanır. `go` səhnə həqiqətən başlayanda çağırılır. */
+  deal(seats: { x: number; y: number }[], go: () => void = () => {}) {
     this.loose.clear();
-    const old = this.tiles; this.tiles = []; this.board = null; this.tweens = this.tweens.filter((t) => t.keep); this.moving.clear();
-    if (this.reduced || !seats.length) { old.forEach((g) => this.group.remove(g)); return; }
-    const { top, bottom } = this.insets, c = this.toPlane(this.w / 2, (top + this.h - bottom) / 2), N = Math.max(old.length, tier() ? 28 : 18), s0 = this.fit.s, S = 0.86;
+    const old = this.tiles, turn = ++this.dealing; this.tiles = []; this.board = null; this.tweens = this.tweens.filter((t) => t.keep); this.moving.clear();
+    if (this.reduced || !seats.length) { old.forEach((g) => this.group.remove(g)); go(); return; }
+    const start = () => { if (!this.dead && turn === this.dealing) { this.mix(old, seats); go(); } };
+    if (this.hands.length) start();
+    // Zəif şəbəkədə oyun əli sonsuz gözləmir
+    else void Promise.race([this.armed, new Promise((ok) => setTimeout(ok, 1800))]).then(start, start);
+  }
+  private mix(old: THREE.Group[], seats: { x: number; y: number }[]) {
+    const { top, bottom } = this.insets, c = this.toPlane(this.w / 2, (top + this.h - bottom) / 2), N = Math.max(old.length, tier() ? 28 : 20), s0 = this.fit.s, S = 0.86;
     const to = seats.map((p) => this.toPlane(p.x, p.y)), low = this.toPlane(this.w / 2, this.h).y - 7;
     const P = Array.from({ length: N }, (_, i) => {
-      const g = old[i] ?? tileMesh(i % 28), was = !!old[i], a = i * 2.4, R = 0.5 + Math.sqrt(i / N) * 3.5;
+      const g = old[i] ?? tileMesh(i % 28), was = !!old[i], a = i * 2.4, R = 0.5 + Math.sqrt(i / N) * 3.7;
       const from = was ? g.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(c.x + Math.cos(a) * 10, c.y + Math.sin(a) * 12, 0);
       if (was) for (const b of g.children.slice(2)) g.remove(b);
       const under = contact(); under.rotation.y = Math.PI; under.position.z = TD - 0.012; g.add(under);
@@ -251,23 +272,27 @@ export class TableScene {
       this.loose.add(g);
       return { g, was, from, rz: g.rotation.z, x: Math.cos(a) * R, y: Math.sin(a) * R * 0.9, r: (i * 1.7) % 6.28, vx: 0, vy: 0, w: 0, z: 0, lift: (i % 3) * 0.05 };
     });
-    // Əlin yolu: aşağıdan girir, iki dairə cızır, geri çəkilir
-    const path = (t: number) => {
-      const u = Math.min(1, Math.max(0, (t - 0.62) / 1.2)), a = -1.3 + u * Math.PI * 3.6, en = 1 - smooth((t - 0.22) / 0.42), ex = smooth((t - 1.78) / 0.45), off = en + ex;
-      return { x: Math.cos(a) * 1.5 + 0.35 + off * 1.6, y: Math.sin(a) * 1.75 - 0.3 + off * (low - c.y), on: off < 0.5, rot: 0.2 + Math.cos(a) * 0.16 - off * 0.1, lift: off };
+    // Əllərin yolu: aşağıdan girir, bir-birinə əks dairələr cızır, geri çəkilir. side: 1 sağ, -1 sol
+    const path = (t: number, side: number) => {
+      const late = side < 0 ? 0.1 : 0, u = Math.min(1, Math.max(0, (t - 0.6) / (MIX - 0.6))), a = -1.1 + u * Math.PI * 4.6 + (side < 0 ? Math.PI : 0);
+      const en = 1 - smooth((t - 0.2 - late) / 0.44), ex = smooth((t - MIX + 0.08 + late) / 0.42), off = en + ex;
+      return { x: side * (2.0 + Math.cos(a) * 1.0 + off * 1.2), y: Math.sin(a) * 1.55 - 0.5 + off * (low - c.y), on: off < 0.45, rot: side * (0.3 + Math.cos(a) * 0.14 - off * 0.12), lift: off };
     };
-    const hand = this.hand; if (hand) { this.scene.add(hand.root); hand.root.visible = false; }
-    let sim = 0.5, prev = path(sim);
+    const SIDES = [1, -1];
+    this.hands.forEach((h) => { h.root.visible = false; this.scene.add(h.root); });
+    let sim = 0.5; const prev = SIDES.map((s) => path(sim, s));
     const step = (dt: number) => {
-      sim += dt; const h = path(sim), hx = (h.x - prev.x) / dt, hy = (h.y - prev.y) / dt; prev = h;
-      for (const p of P) {
-        if (h.on) {
+      sim += dt;
+      SIDES.forEach((side, n) => {
+        const h = path(sim, side), hx = (h.x - prev[n].x) / dt, hy = (h.y - prev[n].y) / dt; prev[n] = h;
+        if (!h.on) return;
+        for (const p of P) {
           // Ovuc və barmaqlar altındakı daşı özü ilə sürüyür, kənardakını itələyir
-          const dx = p.x - h.x, dy = (p.y - h.y - 0.7) / 1.5, d = Math.hypot(dx, dy), f = Math.max(0, 1 - d / 2.1);
-          if (f) { const k = Math.min(1, dt * 15 * f); p.vx += (hx * 0.85 - p.vx) * k; p.vy += (hy * 0.85 - p.vy) * k; p.w += (dx * hy - dy * hx) * f * dt * 2.6; }
+          const dx = p.x - h.x, dy = (p.y - h.y - 0.7) / 1.5, d = Math.hypot(dx, dy), f = Math.max(0, 1 - d / 2);
+          if (f) { const k = Math.min(1, dt * 15 * f); p.vx += (hx * 0.85 - p.vx) * k; p.vy += (hy * 0.85 - p.vy) * k; p.w += (dx * hy - dy * hx) * f * dt * 2.4; }
         }
-        const lim = Math.hypot(p.x / 4.3, p.y / 5); if (lim > 1) { p.vx -= p.x * dt * 9 * (lim - 0.8); p.vy -= p.y * dt * 9 * (lim - 0.8); }
-      }
+      });
+      for (const p of P) { const lim = Math.hypot(p.x / 4.5, p.y / 5); if (lim > 1) { p.vx -= p.x * dt * 9 * (lim - 0.8); p.vy -= p.y * dt * 9 * (lim - 0.8); } }
       for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
         const p = P[i], q = P[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 0.01, o = 1.16 - d;
         if (o <= 0) continue;
@@ -278,23 +303,23 @@ export class TableScene {
       const fr = Math.exp(-dt * 5);
       for (const p of P) { p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.w * dt; p.vx *= fr; p.vy *= fr; p.w *= fr; }
     };
-    const T = DEAL / 1000;
+    const T = DEAL / 1000, hands = this.hands;
     this.tween(DEAL, (k) => {
       const t = k * T;
-      while (sim < Math.min(t, 2.05)) step(1 / 90);
-      if (hand) {
-        const h = path(t); hand.root.visible = t > 0.2 && t < 2.24;
-        hand.root.position.set(c.x + h.x, c.y + h.y, 1.18 + h.lift * 1.5); hand.root.rotation.set(-0.05 - h.lift * 0.12, 0, h.rot); hand.pose(t);
-      }
+      while (sim < Math.min(t, MIX + 0.2)) step(1 / 90);
+      hands.forEach((hand, n) => {
+        const h = path(t, SIDES[n]); hand.root.visible = t > 0.18 && t < MIX + 0.44;
+        hand.root.position.set(c.x + h.x, c.y + h.y, 1.18 + n * 0.06 + h.lift * 1.5); hand.root.rotation.set(-0.05 - h.lift * 0.12, 0, h.rot); hand.pose(t + n * 0.4);
+      });
       P.forEach((p, i) => {
-        const q = smooth(t / 0.5), f = smooth((t - 2.02 - (i / N) * 0.26) / 0.3), aim = to[i % to.length], flip = p.was ? q : 1, s = (s0 + (S - s0) * q) * (1 - f * 0.3);
+        const q = smooth(t / 0.5), f = smooth((t - MIX - 0.2 - (i / N) * 0.28) / 0.32), aim = to[i % to.length], flip = p.was ? q : 1, s = (s0 + (S - s0) * q) * (1 - f * 0.3);
         let x = p.from.x + (c.x + p.x - p.from.x) * q, y = p.from.y + (c.y + p.y - p.from.y) * q;
         x += (aim.x - x) * f; y += (aim.y - y) * f;
         p.g.visible = f < 1;
         p.g.position.set(x, y, flip * TD * s + Math.sin(q * Math.PI) * (p.was ? 1.3 : 0.3) + p.lift * q * (1 - f) + Math.sin(f * Math.PI) * 1.2);
         p.g.scale.setScalar(s); p.g.rotation.set(0, flip * Math.PI, (p.was ? p.rz * (1 - q) : 0) + p.r * q);
       });
-    }, 0, () => { for (const p of P) this.loose.remove(p.g); if (hand) this.scene.remove(hand.root); }, undefined, true);
+    }, 0, () => { for (const p of P) this.loose.remove(p.g); for (const h of hands) this.scene.remove(h.root); }, undefined, true);
   }
 
   /** Lövhədəki daşları növbə ilə tərpədir, sonda öz yerinə qoyur */

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { back, useStore } from './store.ts';
 import { buzz, sfx } from './sound.ts';
+import { ART } from './art.tsx';
 import { tileSprites } from './three/tiles.ts';
 
 /* ---------- İkonlar ---------- */
@@ -11,13 +12,13 @@ const I = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3.5 2', star: 'M12 3l2.5 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.800 19.4l1.200-6L3.500 9.300l6-.7z', book: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6',
   bars: 'M5 20v-7h4v7M10 20V5h4v15M15 20v-10h4v10', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', bot: 'M5 9h14v10H5zM12 9V5M12 4v0M9 13.500v0M15 13.500v0M9.500 16.500h5', table: 'M4 7h16v10H4zM9 7v10M15 7v10',
   mic: 'M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M9 9v2a3 3 0 0 0 5 2.200M15 10V6a3 3 0 0 0-5.800-1M6 11a6 6 0 0 0 9.500 4.900M12 17v4M4 4l16 16', chat: 'M4 5h16v11H11l-5 4v-4H4z',
-  send: 'M4 12l16-7-6 16-3-7z', share: 'M12 15V4M8 7.500L12 4l4 3.500M5 12v8h14v-8', flag: 'M6 21V4M6 5h11l-2 4 2 4H6', check: 'M5 12.500l4.500 4.500L19 7', film: 'M4 6h16v12H4zM10 9.500v5l4.500-2.500z', exit: 'M10 4H5v16h5M9 12h11M16 8l4 4-4 4',
+  send: 'M4 12l16-7-6 16-3-7z', share: 'M12 15V4M8 7.500L12 4l4 3.500M5 12v8h14v-8', flag: 'M6 21V4M6 5h11l-2 4 2 4H6', check: 'M5 12.500l4.500 4.500L19 7', film: 'M4 6h16v12H4zM10 9.500v5l4.500-2.500z', search: 'M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500L20 20', copy: 'M9 9h10v11H9zM15 9V4H5v11h4', next: 'M9 5l7 7-7 7', swap: 'M4 9h15l-4-4M20 15H5l4 4', chart: 'M4 4v16h16M8 15l3.500-4.500 3 2.500L19 7', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 7.800v0', down: 'M6 9l6 6 6-6', exit: 'M10 4H5v16h5M9 12h11M16 8l4 4-4 4',
 } as const;
 export function Icon({ n, s = 24 }: { n: keyof typeof I; s?: number }) {
   return <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={I[n]} /></svg>;
 }
-export const Silver = ({ s = 18 }: { s?: number }) => <svg className="coin" width={s} height={s} viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.200" fill="#8f9aa5" /><circle cx="10" cy="9.400" r="8.600" fill="#dfe6ea" /><path d="M10 4l1.500 3.900L15.400 9.400l-3.900 1.500L10 14.800l-1.500-3.900L4.600 9.400l3.900-1.500z" fill="#98a5af" /></svg>;
-export const Gold = ({ s = 18 }: { s?: number }) => <svg className="coin" width={s} height={s} viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.200" fill="#a35f0c" /><circle cx="10" cy="9.400" r="8.600" fill="#ffc24d" /><path d="M10 4l1.500 3.900L15.400 9.400l-3.900 1.500L10 14.800l-1.500-3.900L4.600 9.400l3.900-1.500z" fill="#c67a14" /></svg>;
+export const Silver = ({ s = 18 }: { s?: number }) => <img className="coin" src={ART.gumus} width={s} height={s} alt="" />;
+export const Gold = ({ s = 18 }: { s?: number }) => <img className="coin" src={ART.qizil} width={s} height={s} alt="" />;
 
 /* ---------- Avatar: 12 xalça gölü ---------- */
 const PAL = [['#1f8d86', '#f6eedd', '#d98f2b'], ['#24305f', '#f0a63a', '#f6eedd'], ['#a3242f', '#f6eedd', '#24305f'], ['#d98f2b', '#5f1024', '#f6eedd'], ['#3d5a2c', '#f6eedd', '#d98f2b'], ['#6b3a86', '#f6d9a8', '#58c7bd']];
@@ -74,3 +75,10 @@ export async function share(title: string, text: string): Promise<'shared' | 'co
   if (navigator.share) { try { await navigator.share({ title, text }); return 'shared'; } catch (e) { if ((e as Error).name === 'AbortError') return 'no'; } }
   try { await navigator.clipboard.writeText(text); return 'copied'; } catch { return 'no'; }
 }
+
+/** 10 000 → 10k: dar yerdə balans */
+export const short = (n: number) => (n < 10000 ? num(n) : n < 1e6 ? `${(Math.floor(n / 100) / 10).toString().replace('.', ',')}k` : `${(Math.floor(n / 1e5) / 10).toString().replace('.', ',')}M`);
+/** Reytinqə görə dərəcə */
+export const rank = (r: number) => (r < 1050 ? 'Şagird' : r < 1200 ? 'Oyunçu' : r < 1400 ? 'Təcrübəli' : r < 1600 ? 'Usta' : 'Böyük usta');
+export const XP = 200;
+export const level = (xp: number) => Math.floor(xp / XP) + 1;

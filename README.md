@@ -15,7 +15,7 @@ Lazım olan: kompüterdə [Node.js 22 və ya yeni](https://nodejs.org).
    ```
 
    Verdiyi `https://….trycloudflare.com` ünvanını hər iki telefonda açın. Eyni Wi-Fi-dasınızsa, tunel lazım deyil: serverin yazdığı `http://192.168…:3000` ünvanı kifayətdir (mikrofon yalnız https-də və APK-da açılır).
-3. Biriniz **Dostla masa → Masanı qur**, **Dosta göndər** ilə linki atın. Dost linkə toxunub birbaşa masaya oturur (və ya **Mənə parol göndərilib** ilə parolu yazır).
+3. Biriniz **Oyun → Oyun yarat → Masanı qur**, **Dosta göndər** ilə linki atın. Dost linkə toxunub birbaşa masaya oturur (və ya **Mənə parol göndərilib** ilə parolu yazır).
 
 Android demo APK-sı repoda yoxdur, `./scripts/apk.sh` ilə yığılır: quraşdırın, girişdə **Server** düyməsinə həmin ünvanı yazın. iPhone-da Safari ilə açın, Paylaş → Ana ekrana əlavə et.
 

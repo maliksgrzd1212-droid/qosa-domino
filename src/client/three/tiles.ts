@@ -52,6 +52,21 @@ function boneTexture(seed: number): THREE.CanvasTexture {
   return t;
 }
 
+/** Arxa üz: tünd zümrüd lak, qızıl çərçivə və ortada səkkizguşəli xalça gülü */
+function backTexture(): THREE.CanvasTexture {
+  const S = 160, H = S * 2, c = document.createElement('canvas'); c.width = S; c.height = H;
+  const g = c.getContext('2d')!, q = g.createRadialGradient(S / 2, H / 2, 8, S / 2, H / 2, H * 0.6);
+  q.addColorStop(0, '#0b6b57'); q.addColorStop(0.6, '#064838'); q.addColorStop(1, '#032a22'); g.fillStyle = q; g.fillRect(0, 0, S, H);
+  const gold = g.createLinearGradient(0, 0, S, H); ['#ffe39a', '#d9992e', '#fff0bd', '#b97818', '#ffd977'].forEach((k, i) => gold.addColorStop(i / 4, k));
+  g.strokeStyle = gold; g.fillStyle = gold;
+  g.lineWidth = 6; g.beginPath(); g.roundRect(14, 14, S - 28, H - 28, 13); g.stroke();
+  g.lineWidth = 2; g.beginPath(); g.roundRect(23, 23, S - 46, H - 46, 8); g.stroke();
+  const gul = (y: number, r: number) => { for (let k = 0; k < 2; k++) { g.save(); g.translate(S / 2, y); g.rotate((k * Math.PI) / 4); g.lineWidth = r / 7; g.strokeRect(-r / 1.4, -r / 1.4, r * 1.43, r * 1.43); g.restore(); } g.save(); g.translate(S / 2, y); g.rotate(Math.PI / 4); g.fillRect(-r / 3.4, -r / 3.4, r / 1.7, r / 1.7); g.restore(); };
+  gul(H / 2, 36); gul(H / 2 - 88, 15); gul(H / 2 + 88, 15);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+let backMat: THREE.MeshLambertMaterial;
 let bodyGeo: THREE.BufferGeometry, faceGeo: THREE.PlaneGeometry;
 let ivory: THREE.Material[], base: THREE.Material;
 const faces: THREE.MeshStandardMaterial[] = [];
@@ -65,7 +80,8 @@ export function tileMesh(tile: number): THREE.Group {
     for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / TW + 0.5, P.getY(i) / TH + 0.5);
     faceGeo = new THREE.PlaneGeometry(TW - 0.06, TH - 0.06);
     ivory = [0, 1, 2].map((i) => new THREE.MeshPhysicalMaterial({ map: boneTexture(i), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.2, envMapIntensity: 0.55 }));
-    base = new THREE.MeshPhysicalMaterial({ color: '#0f6f69', roughness: 0.42, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 0.32 });
+    base = new THREE.MeshPhysicalMaterial({ color: '#04382d', roughness: 0.75, specularIntensity: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 0.3 });
+    backMat = new THREE.MeshLambertMaterial({ map: backTexture(), polygonOffset: true, polygonOffsetFactor: -2, envMapIntensity: 0 });
   }
   const g = new THREE.Group();
   const m = new THREE.Mesh(bodyGeo, [ivory[tile % 3], base]);
@@ -76,6 +92,9 @@ export function tileMesh(tile: number): THREE.Group {
   const f = new THREE.Mesh(faceGeo, faces[tile]);
   f.position.z = TD + 0.001; f.receiveShadow = true;
   g.add(f);
+  // Daş masada üzüyuxarı duranda arxası kameradan gizlidir və çəkilmir
+  const k = new THREE.Mesh(faceGeo, backMat); k.rotation.y = Math.PI; k.position.z = -0.001; k.receiveShadow = true;
+  m.add(k);
   return g;
 }
 

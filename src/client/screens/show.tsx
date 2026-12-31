@@ -32,7 +32,7 @@ export function Show() {
     const sc = scene.current; if (!sc || busy) return;
     const { width: w, height: h } = root.current!.getBoundingClientRect(), later = (ms: number, f: () => void) => timers.current.push(setTimeout(f, ms));
     setBusy(k); buzz(k === 'ko' || k === 'win' ? 'heavy' : 'light');
-    if (k === 'deal') { sfx.shuffle(); sc.deal([{ x: w / 2, y: h - 60 }, { x: w / 2, y: 60 }]); n.current = 0; sc.setBoard(emptyBoard(), null); }
+    if (k === 'deal') { sc.deal([{ x: w / 2, y: h - 60 }, { x: w / 2, y: 60 }], () => sfx.shuffle()); n.current = 0; sc.setBoard(emptyBoard(), null); }
     else if (k === 'play') {
       if (n.current >= CHAIN.length) { n.current = 0; sc.setBoard(emptyBoard(), null); }
       const b = chain(++n.current), s = n.current > 1 && endsSum(b) % 5 === 0;
@@ -41,7 +41,7 @@ export function Show() {
       if (n.current < CHAIN.length) { n.current = CHAIN.length; sc.setBoard(chain(CHAIN.length), null); }
       if (k === 'fish') { sc.fish(); sfx.fish(); } else if (k === 'ko') { sc.knockout(); sfx.knockout(); } else { sc.win(); sfx.win(); }
     }
-    later({ deal: 2700, play: 600, fish: 2000, ko: 1500, win: 2200 }[k], () => setBusy(null));
+    later({ deal: 3300, play: 600, fish: 2000, ko: 1500, win: 2200 }[k], () => setBusy(null));
   };
   return <div className="table show" ref={root}><canvas ref={canvas} /><div className="lamp" />
     <div className="top"><button type="button" className="round" aria-label="Geri" onClick={back}><Icon n="exit" s={20} /></button></div>

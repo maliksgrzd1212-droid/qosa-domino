@@ -47,7 +47,7 @@ async function turn(p) {
 }
 try {
   const [a, b] = await Promise.all([phone('Rəşad'), phone('Aysel', true)]);
-  await a.click('text=Dostla masa'); await a.click('.foot .btn.tile'); await a.waitForSelector('.pw strong');
+  await a.click('.tabs .mid'); await a.click('text=Oyun yarat'); await a.click('.foot .btn.tile'); await a.waitForSelector('.pw strong');
   const code = (await a.locator('.pw strong span').allInnerTexts()).join(''); assert.match(code, /^[A-Z0-9]{5}$/);
   await shot(a, '1-gozleme');
   // Dost linkə toxunur: hələ hesabı yoxdur, adını yazıb birbaşa masaya düşməlidir

@@ -168,6 +168,17 @@ describe('Dostlar, mesaj, mağaza', () => {
     await expect(a.call('dm', { id: b.me.id, text: 'yenə' })).rejects.toThrow();
     await expect(a.call('friendAdd', { code: b.me.code })).rejects.toThrow('tapılmadı');
   });
+  it('dost axtarışı: ad (hərf fərqi olmadan) və kod, blok və özü görünmür', async () => {
+    const [a, b, c] = await Promise.all([new Bot().guest('Axtaran'), new Bot().guest('Şəhriyar'), new Bot().guest('Şəhla')]);
+    const find = async (q: string) => (await a.call('friendSearch', { q })).map((x) => x.name).sort();
+    expect(await find('ŞƏH')).toEqual(['Şəhla', 'Şəhriyar'].sort()); expect(await find('sehri')).toEqual(['Şəhriyar']);
+    const [hit] = await a.call('friendSearch', { q: b.me.code.toLowerCase() }); expect(hit).toMatchObject({ id: b.me.id, friend: 'none', online: true }); expect(JSON.stringify(hit)).not.toContain(b.me.code);
+    expect(await find('axtaran')).toEqual([]); expect(await find('%%')).toEqual([]); expect(await find('__')).toEqual([]);
+    await expect(a.call('friendSearch', { q: 'ş' })).rejects.toThrow('2 hərf');
+    await a.call('friendAdd', { id: b.me.id }); expect((await a.call('friendSearch', { q: 'sehriyar' }))[0].friend).toBe('sent');
+    await c.call('profile', { name: 'Yeniad' }); expect(await find('sehla')).toEqual([]); expect(await find('yeni')).toEqual(['Yeniad']);
+    await c.call('block', { id: a.me.id }); expect(await find('yeni')).toEqual([]);
+  });
   it('gümüş alışı, qızıl çatmayanda rədd, reklam vaxtından əvvəl alınmır', async () => {
     const a = await new Bot().guest('Alıcı');
     expect((await a.call('buySilver', { id: 's1' }))).toMatchObject({ gold: 10, silver: 15000 });
