@@ -25,10 +25,16 @@ async function phone(name) {
 }
 const shot = (p, n) => (out ? p.screenshot({ path: join(out, n + '.png') }) : null);
 const scores = (p) => p.locator('.score .pt b').allInnerTexts();
-const stat = { tap: 0, place: 0, draw: 0 };
+const stat = { tap: 0, place: 0, draw: 0, miss: 0 };
 async function turn(p) {
   if (!(await p.locator('.turn.go').count())) return false;
-  if (await p.locator('.bazar.hot').count() && !(await p.locator('.dom.ok').count())) { await p.locator('.bazar.hot').tap({ timeout: 1500 }).catch(() => {}); stat.draw++; return true; }
+  if (await p.locator('.bazar.hot').count() && !(await p.locator('.dom.ok').count())) { const n = await p.locator('.dom').count(); // düymə yırğalanır, ona görə barmaq kimi birbaşa nöqtəyə toxunuruq
+    const r = await p.locator('.bazar.hot').boundingBox({ timeout: 800 }).catch(() => null); if (!r) return false;
+    await p.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+    const done = await p.waitForFunction((k) => document.querySelectorAll('.dom').length > k || !document.querySelector('.bazar.hot'), n, { timeout: 2500 }).then(() => true, () => false);
+    if (done) stat.draw++; else stat.miss++;
+    return true;
+  }
   const d = p.locator('.dom.ok').first(); if (!(await d.count())) return false;
   await d.tap({ timeout: 1500 }).catch(() => {}); stat.tap++;
   if (await p.locator('.dom.sel').count()) {
@@ -74,8 +80,8 @@ try {
     await a.waitForTimeout(120);
   }
   assert.ok(re && hands >= 1, `gediş ${moves}, əl ${hands}`);
-  ok(`${moves} gediş, ${hands} əl oynanıldı (daşa toxunma ${stat.tap}, masada yer seçmə ${stat.place}, bazar ${stat.draw})`);
+  ok(`${moves} gediş, ${hands} əl oynanıldı (daşa toxunma ${stat.tap}, masada yer seçmə ${stat.place}, bazar ${stat.draw}, cavabsız ${stat.miss})`);
   if (await a.locator('.result.end').count()) { await a.waitForTimeout(400); await shot(a, '5-oyun-sonu'); ok('oyun sona qədər oynanıldı'); }
-  assert.deepEqual(errors, []); ok('brauzer xətası yoxdur');
+  assert.equal(stat.miss, 0, 'bazar düyməsi cavab vermədi'); assert.deepEqual(errors, []); ok('brauzer xətası yoxdur');
 } catch (e) { console.error(e, errors); process.exitCode = 1; for (const [i, c] of browser.contexts().entries()) await shot(c.pages()[0], 'xeta-' + i)?.catch(() => {}); }
 finally { await browser.close(); srv.kill(); rmSync(dir, { recursive: true, force: true }); }
