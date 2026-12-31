@@ -19,7 +19,11 @@ Lazım olan: kompüterdə [Node.js 22 və ya yeni](https://nodejs.org).
 
 Android demo APK-sı repoda yoxdur, `./scripts/apk.sh` ilə yığılır: quraşdırın, girişdə **Server** düyməsinə həmin ünvanı yazın. iPhone-da Safari ilə açın, Paylaş → Ana ekrana əlavə et.
 
-Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır. Daimi ünvan üçün aşağıdakı «Server».
+Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır.
+
+### Mac-da daimi link
+
+`sh daimi.sh` serveri arxa planda qurur: Terminal bağlı olsa da işləyir, Mac açılanda özü başlayır. `sh daimi.sh link` [Tailscale](https://tailscale.com/download/mac) ilə dəyişməyən `https://qosa.….ts.net` ünvanı verir, girənlərə Tailscale lazım deyil. `sh daimi.sh yenile` yeni versiyanı endirib qurur, `yoxla` vəziyyəti göstərir, `dayandir` hamısını söndürür. Mac yatanda oyun da dayanır; 24 saat işləyən ünvan üçün aşağıdakı «Server».
 
 ## Oyunda nə var
 
