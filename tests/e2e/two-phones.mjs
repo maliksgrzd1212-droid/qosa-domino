@@ -23,7 +23,7 @@ async function phone(name, wait = false) {
   if (!wait) await enter(p, URL, name, '.home');
   return p;
 }
-async function enter(p, url, name, sel) { await p.goto(url); await p.fill('#nm', name); await p.click('.enter .btn.tile'); await p.waitForSelector(sel); }
+async function enter(p, url, name, sel) { await p.goto(url); await p.fill('#nm', name); await p.click('.enter .oyna'); await p.waitForSelector(sel); }
 const shot = (p, n) => (out ? p.screenshot({ path: join(out, n + '.png') }) : null);
 const scores = (p) => p.locator('.score .pt').evaluateAll((l) => l.map((x) => x.dataset.score));
 const stat = { tap: 0, place: 0, draw: 0, miss: 0 };
@@ -52,7 +52,7 @@ try {
   await shot(a, '1-gozleme');
   // Dost linkə toxunur: hələ hesabı yoxdur, adını yazıb birbaşa masaya düşməlidir
   await b.goto(`${URL}?m=${code}`); await b.waitForSelector('.called'); await shot(b, '1-link'); assert.ok(!b.url().includes('m='), 'parol ünvanda qaldı');
-  await b.fill('#nm', 'Aysel'); await b.click('.enter .btn.tile');
+  await b.fill('#nm', 'Aysel'); await b.click('.enter .oyna');
   await Promise.all([a.waitForSelector('.table'), b.waitForSelector('.table')]);
   ok(`dost ${code} linki ilə birbaşa masaya oturdu`);
   assert.equal(await a.locator('.plate .who b').innerText(), 'Aysel'); assert.equal(await b.locator('.plate .who b').innerText(), 'Rəşad');

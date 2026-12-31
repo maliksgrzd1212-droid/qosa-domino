@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DEFAULT_RULES, seatsOf, type Mode, type Rules } from '../../shared/engine.ts';
 import type { Level } from '../../shared/bot.ts';
-import { AVATARS, ENTRY, LEAGUES, REFUND, type FriendRow, type LobbyRow } from '../../shared/proto.ts';
+import { AVATARS, ENTRY, LEAGUES, REFUND, START_GOLD, START_SILVER, type FriendRow, type LobbyRow } from '../../shared/proto.ts';
 import { api, back, go, net, run, set, setGame, signedIn, startLesson, startLocal, tab, toast, useStore } from '../store.ts';
 import { LS, native, serverUrl, setServer } from '../net.ts';
 import { Art, ART, festive } from '../art.tsx';
@@ -17,21 +17,30 @@ function Hero() {
 }
 const MODES = Object.entries(MODE) as [Mode, string][];
 
-export function Login() {
-  const [name, setName] = useState(LS.get('qosa.name') ?? ''), [av, setAv] = useState(() => Math.floor(Math.random() * AVATARS)), [busy, setBusy] = useState(false), [srv, setSrv] = useState(false);
-  const pending = useStore((s) => s.pending), status = useStore((s) => s.status), cfg = useStore((s) => s.config);
-  const enter = async () => { setBusy(true); LS.set('qosa.name', name); const r = await run(api('guest', { name, avatar: av })); setBusy(false); if (r) signedIn(r); };
-  const off = status !== 'online';
-  return <section className="login"><div className="hero"><Hero /><h1 className="logo">Qoşa</h1></div>
-    <form className="enter" onSubmit={(e) => { e.preventDefault(); if (!off && name.trim().length > 1) void enter(); }}>
-      {pending && <p className="called">Dostunuz sizi masada gözləyir. Adınızı yazın, birbaşa oturacaqsınız.</p>}
-      <label htmlFor="nm">Masada adınız</label>
-      <div className="namebox"><button type="button" aria-label="Nişanı dəyiş" onClick={() => { buzz(); setAv((av + 1) % AVATARS); }}><Avatar i={av} s={48} /></button><input id="nm" value={name} maxLength={16} autoComplete="nickname" placeholder="Məsələn, Rəşad" onChange={(e) => setName(e.target.value)} /></div>
-      <Btn kind="tile" cls="wide" disabled={off || busy || name.trim().length < 2} onClick={() => void enter()}>{off ? (status === 'connecting' ? 'Serverə qoşulur' : 'Server tapılmadı') : pending ? 'Masaya otur' : 'Oyuna gir'}</Btn>
-      {cfg?.googleClientId && !native && <GoogleButton id={cfg.googleClientId} />}
-      <div className="row2"><Btn onClick={() => go({ n: 'create', bot: true })}><Icon n="bot" s={20} />Botla oyna</Btn><Btn onClick={() => setSrv(true)}><Icon n="gear" s={20} />Server</Btn></div>
-      <p className="fine">Davam etməklə <a href={(serverUrl() || '.') + '/mexfilik'} target="_blank" rel="noreferrer">məxfilik qaydasını</a> qəbul edirsiniz.</p>
-    </form>{srv && <ServerSheet close={() => setSrv(false)} />}</section>;
+export type TabName = 'home' | 'friends' | 'shop' | 'profile' | 'play';
+/** Giriş: içəridəki ana səhifənin öz lövhələri ilə. Ad yazılan kart girişdən sonra profil kartına çevrilir, alt panel yerində qalır. */
+export function Login({ bar }: { bar: (pick: (t: TabName) => void) => ReactNode }) {
+  const [name, setName] = useState(LS.get('qosa.name') ?? ''), [av, setAv] = useState(() => Math.floor(Math.random() * AVATARS)), [busy, setBusy] = useState(false), [srv, setSrv] = useState(false), [miss, setMiss] = useState(false), inp = useRef<HTMLInputElement>(null);
+  const pending = useStore((s) => s.pending), status = useStore((s) => s.status), cfg = useStore((s) => s.config), off = status !== 'online';
+  const enter = async (to: TabName = 'home') => {
+    if (busy) return;
+    if (off) { toast('Serverə qoşulmayıb. Botla məşq internetsiz işləyir', true); return; }
+    if (name.trim().length < 2) { setMiss(true); buzz(); inp.current?.focus(); return; }
+    setBusy(true); LS.set('qosa.name', name); const r = await run(api('guest', { name, avatar: av })); setBusy(false);
+    if (r) { signedIn(r); if (to === 'play') set({ play: true }); else if (to !== 'home') tab({ n: to }); }
+  };
+  return <><section className="page login"><form className="scroll enter" noValidate onSubmit={(e) => { e.preventDefault(); void enter(); }}>
+    <div className="cut stage"><Hero /><div><h1 className="logo">Qoşa</h1><p>Telefon 365 və 101 domino</p></div></div>
+    {pending && <p className="news called"><Icon n="star" s={20} /><span>Dostunuz sizi masada gözləyir. Adınızı yazın, birbaşa oturacaqsınız.</span></p>}
+    <div className="cut hero-card"><div className="me"><button type="button" className="frame" aria-label="Nişanı dəyiş" onClick={() => { buzz(); setAv((av + 1) % AVATARS); }}><Avatar i={av} s={58} /><i><Icon n="swap" s={15} /></i></button>
+        <div className="grow"><label htmlFor="nm">Masada adınız</label><input id="nm" ref={inp} value={name} maxLength={16} autoComplete="nickname" autoCorrect="off" enterKeyHint="go" placeholder="Məsələn, Rəşad" aria-invalid={miss} aria-describedby={miss ? 'nm-e' : undefined} onChange={(e) => { setName(e.target.value); setMiss(false); }} />{miss && <small id="nm-e" role="alert">Ən azı 2 hərf yazın</small>}</div></div>
+      <div className="lg gift"><Art n="hediyye" s={44} /><span className="grow"><b>Hədiyyəniz</b><small>Girən kimi hesabınızda</small></span><span className="got"><span><Silver s={19} />{num(START_SILVER)}</span><span><Gold s={19} />{START_GOLD}</span></span></div></div>
+    <button type="submit" className="oyna" disabled={off || busy}>{off ? (status === 'connecting' ? 'Serverə qoşulur' : 'Server tapılmadı') : pending ? 'Masaya otur' : 'Oyuna gir'}</button>
+    <p className="fine">Davam etməklə <a href={(serverUrl() || '.') + '/mexfilik'} target="_blank" rel="noreferrer">məxfilik qaydasını</a> qəbul edirsiniz.{native && <> <button type="button" onClick={() => setSrv(true)}>Server ünvanı</button></>}</p>
+    {cfg?.googleClientId && !native && <GoogleButton id={cfg.googleClientId} />}
+    <div className="duo"><button type="button" className="cut row" onClick={() => go({ n: 'create', bot: true })}><Art n="bot" s={52} /><span className="grow"><b>Botla məşq</b><small>İnternetsiz</small></span><Go /></button>
+      <button type="button" className="cut box hot" onClick={() => startLesson()}><Art n="telefon" s={44} /><small>Öyrən</small></button></div>
+  </form></section>{bar((t) => void enter(t))}{srv && <ServerSheet close={() => setSrv(false)} />}</>;
 }
 export function ServerSheet({ close }: { close: () => void }) {
   const [v, set] = useState(serverUrl());

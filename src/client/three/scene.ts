@@ -487,7 +487,7 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
   const cam = new THREE.PerspectiveCamera(30, 1, 0.5, 60);
   let raf = 0; const t0 = performance.now();
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let seen = true, last = 0;
+  let seen = true, last = 0, wide = 0; // enli lövhədə daşlar sağa çəkilir ki, loqoya yer qalsın
   const draw = (now = performance.now()) => {
     raf = 0;
     const live = !still && tier() > 0 && seen;
@@ -496,7 +496,7 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
     const T = (now - t0) / 1000, d = still ? 0 : Math.min(1, T / 4);
     mist.material.uniforms.t.value = still ? 7 : T + 7;
     const k = still ? 1 : Math.min(1, (performance.now() - t0) / 1500), e = 1 - (1 - k) ** 4;
-    cam.position.set(-1.6 + (1 - e) * 2.4 + Math.sin(T * 0.28) * 0.55 * d, -10.2 - (1 - e) * 1.4, 8.6 + (1 - e) * 3); cam.up.set(0, 0, 1); cam.lookAt(0, 0.15, 0.2);
+    cam.position.set(-1.6 + (1 - e) * 2.4 + Math.sin(T * 0.28) * 0.55 * d, -10.2 - (1 - e) * 1.4, 8.6 + (1 - e) * 3); cam.up.set(0, 0, 1); cam.position.x -= wide; cam.lookAt(-wide, 0.15 + wide * 0.35, 0.2);
     tea.quaternion.copy(cam.quaternion); mist.quaternion.copy(cam.quaternion);
     r.render(s, cam);
     if (k < 1 || live) raf = requestAnimationFrame(draw);
@@ -504,7 +504,7 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
   const size = () => {
     const b = canvas.parentElement!.getBoundingClientRect(); if (!b.width) return;
     r.setPixelRatio(Math.min(devicePixelRatio, PIXELS[tier()])); r.setSize(b.width, b.height, false);
-    cam.aspect = b.width / b.height; cam.fov = Math.min(46, 30 * Math.max(1, 1.25 / cam.aspect)); cam.updateProjectionMatrix();
+    cam.aspect = b.width / b.height; wide = Math.max(0, Math.min(1.5, (cam.aspect - 1.2) * 2.4)); cam.fov = Math.min(46, 30 * Math.max(1, 1.25 / cam.aspect)); cam.updateProjectionMatrix();
     cancelAnimationFrame(raf); draw();
   };
   const ro = new ResizeObserver(size); ro.observe(canvas.parentElement!); size();

@@ -9,7 +9,7 @@ import { Art, Festive } from './art.tsx';
 import { native } from './net.ts';
 import { buzz, sfx } from './sound.ts';
 import { Achievements, Chat, Friends, History, Leaders, League, Profile, Rules, Settings, Shop, Tour, Tours, User } from './screens/social.tsx';
-import { Create, Home, Join, Lobby, Login, PlaySheet, Wait } from './screens/home.tsx';
+import { Create, Home, Join, Lobby, Login, PlaySheet, Wait, type TabName } from './screens/home.tsx';
 import { Show } from './screens/show.tsx';
 import { TableScreen } from './screens/table.tsx';
 import { api, back, get, hooks, net, run, set, tab, useStore, type Route } from './store.ts';
@@ -18,11 +18,11 @@ import { tileSprites } from './three/tiles.ts';
 import { Avatar, Btn, GAME, Icon, Loading, MODE, Sheet } from './ui.tsx';
 
 const TABS = [['home', 'arena', 'Arena'], ['friends', 'dostlar', 'Dostlar'], null, ['shop', 'vitrin', 'Mağaza'], ['profile', 'profil', 'Profil']] as const;
-function Tabs({ now }: { now: string }) {
+function Tabs({ now, pick }: { now: string; pick?: (t: TabName) => void }) {
   const play = useStore((s) => s.play), unread = useStore((s) => s.unread);
   return <nav className={'tabs' + (play ? ' open' : '')}><svg className="tabbg" viewBox="0 0 366 84" preserveAspectRatio="none" aria-hidden="true"><path d="M26 17H131C147 17 146 1 183 1S219 17 235 17H340Q365 17 365 42V58Q365 83 340 83H26Q1 83 1 58V42Q1 17 26 17Z" /></svg>
-    {TABS.map((t) => t ? <button type="button" key={t[0]} aria-current={!play && now === t[0] ? 'page' : undefined} onClick={() => { buzz(); tab({ n: t[0] }); }}><span><Art n={t[1]} s={42} />{t[0] === 'friends' && unread > 0 && <em className="badge">{unread}</em>}</span>{t[2]}</button>
-      : <button type="button" key="play" className="mid" aria-expanded={play} onClick={() => { sfx.tap(); buzz('medium'); set({ play: !play }); }}><span>{play ? <Icon n="close" s={30} /> : <Art n="oyun" s={46} />}</span>Oyun</button>)}</nav>;
+    {TABS.map((t) => t ? <button type="button" key={t[0]} aria-current={!play && now === t[0] ? 'page' : undefined} onClick={() => { buzz(); if (pick) pick(t[0]); else tab({ n: t[0] }); }}><span><Art n={t[1]} s={42} />{t[0] === 'friends' && unread > 0 && <em className="badge">{unread}</em>}</span>{t[2]}</button>
+      : <button type="button" key="play" className="mid" aria-expanded={play} onClick={() => { sfx.tap(); buzz('medium'); if (pick) pick('play'); else set({ play: !play }); }}><span>{play ? <Icon n="close" s={30} /> : <Art n="oyun" s={46} />}</span>Oyun</button>)}</nav>;
 }
 
 function Screen({ r }: { r: Route }) {
@@ -40,11 +40,11 @@ function App() {
   else if (r.n === 'show') body = <Show />;
   else if (s.boot) body = <div className="splash"><b>Qoşa</b><Loading /></div>;
   else if (s.replaced) body = <div className="splash"><b>Qoşa</b><p>Hesabınız başqa cihazda açıldı.</p><Btn kind="tile" onClick={() => { set({ replaced: false }); net.start(); }}>Burada davam et</Btn></div>;
-  else if (!s.me) body = r.n === 'create' && r.bot ? <Screen r={r} /> : <Login />;
+  else if (!s.me) body = r.n === 'create' && r.bot ? <Screen r={r} /> : <Login bar={(pick) => <Tabs now="home" pick={pick} />} />;
   else if (s.wait) body = <Wait />;
   else body = <><Screen r={r} />{s.stack.length === 1 && <>{s.play && <PlaySheet />}<Tabs now={r.n} /></>}</>;
   return <div className="app">
-    {!s.table && r.n !== 'show' && s.me && s.stack.length === 1 && !s.wait && <Festive />}
+    {!s.table && !s.boot && !s.replaced && r.n !== 'show' && s.stack.length === 1 && !s.wait && <Festive />}
     {s.me && s.status !== 'online' && !s.table && !s.boot && !s.replaced && <div className="net" role="status">Bağlantı yoxdur, yenidən qoşulur</div>}
     {body}
     {s.invite && !s.table && <Sheet title="Masaya dəvət" close={() => set({ invite: null })}><div className="inv"><Avatar i={s.invite.from.avatar} s={56} /><p><b>{s.invite.from.name}</b> sizi oyuna çağırır: {GAME[s.invite.rules.game]}, {MODE[s.invite.rules.mode]}.</p></div><div className="row2"><Btn onClick={() => set({ invite: null })}>Sonra</Btn><Btn kind="tile" onClick={() => { const v = s.invite!; set({ invite: null }); void run(api('join', v.code ? { code: v.code } : { id: v.table })); }}>Otur</Btn></div></Sheet>}

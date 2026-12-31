@@ -45,9 +45,6 @@ input,textarea{width:100%;min-height:50px;padding:0 16px;border:0;border-radius:
 
 /* Giriş və ana səhifə */
 .hero{position:relative;overflow:hidden}.hero canvas{display:block;width:100%;height:100%}
-.login{flex:1;display:flex;flex-direction:column;min-height:0;overflow-y:auto}.login .hero{flex:1;min-height:240px}.login .hero:after,.home .hero:after{content:'';position:absolute;inset:auto 0 0;height:70px;background:linear-gradient(#0000,var(--nar8))}
-.logo{position:absolute;left:20px;top:calc(var(--st) + 18px);font-size:62px;font-weight:800;line-height:1;letter-spacing:-.045em;color:var(--bone);text-shadow:0 3px 18px #23070fcc}
-.enter{position:relative;padding:6px 20px calc(var(--sb) + 14px);display:grid;gap:14px}.enter label{font-weight:650}.namebox{display:flex;gap:12px}.enter .row2 .btn{padding:0 8px}
 .fine{font-size:13px;color:var(--soft);text-align:center}.fine a{color:inherit}.gbtn{display:grid;justify-content:center}
 .home .bar{padding-bottom:8px;justify-content:space-between}.mecard{display:flex;align-items:center;gap:10px;text-align:left;min-width:0}.mecard span{display:grid;min-width:0}.mecard b{line-height:1.2;white-space:nowrap}
 .home .scroll{padding-top:0}.home .hero{margin:0 -16px;flex:1 0 200px;max-height:46vh}
@@ -141,7 +138,6 @@ input,textarea{width:100%;min-height:50px;padding:0 16px;border:0;border-radius:
 .again{font-size:14px;color:var(--soft);margin-top:-6px}.card .again{overflow-wrap:anywhere}
 .strip.lesson{background:var(--wine)}.strip.lesson .grow{display:grid;text-align:left}.strip.lesson small{color:#f3cfc4}
 .news{display:flex;align-items:center;gap:11px;padding:11px 12px 11px 15px;border-radius:15px;background:#7a4c10;margin:12px 0 38px}.news p{flex:1;font-weight:600;font-size:15px;overflow-wrap:anywhere}.news button{width:40px;height:40px;display:grid;place-items:center;margin:-6px 0}
-.called{padding:12px 15px;border-radius:14px;background:var(--wine);font-weight:600}
 .gfx{display:grid;gap:10px}.gfx h2{font-size:18px}
 /* ---------- Yeni görünüş: nar qırmızısı, qızıl, kəsik künclü lövhələr ---------- */
 .art{display:block;flex:none;object-fit:contain;filter:drop-shadow(0 5px 6px #0007);-webkit-user-drag:none;pointer-events:none}
@@ -199,11 +195,22 @@ button.cut{transition:transform .1s,filter .15s}button.cut:active{transform:scal
 .combos{justify-self:center;display:flex;gap:14px;margin:5px 0 11px}.combo{display:flex;align-items:center;gap:7px;min-height:50px;padding:0 19px 0 11px;border-radius:25px;font-weight:760;font-size:17px;color:#2b1403;background:linear-gradient(#ffe59a,#f3c14f 48%,#d4922a);box-shadow:0 0 0 3px #1c060c,0 0 0 5px #f3c14f,0 8px 20px #0009;animation:say2 .3s cubic-bezier(.3,1.6,.5,1)}.combo b{font-weight:850}.combo span{display:flex;gap:3px}.combo img{width:17px;display:block;border-radius:2px;box-shadow:0 1px 3px #0006}.combo.alt{background:#4d0f21;color:#ffe3a1}.combo.tip{animation:ringing 1.100s infinite}@keyframes say2{from{transform:scale(.6);opacity:0}}@keyframes ringing{50%{transform:scale(1.06);box-shadow:0 0 0 3px #1c060c,0 0 0 8px #ffe59a,0 0 30px #ffc34d}}
 .dom.pair img{filter:drop-shadow(0 0 2px #ffd977) drop-shadow(0 0 8px #ffb52e)}
 .skip{position:relative;justify-self:center;display:block;margin:8px auto -2px;min-height:40px;padding:0 20px;border-radius:20px;background:#1c060ce6;box-shadow:inset 0 0 0 1.500px var(--gold);color:#ffe3a1;font-weight:680;font-size:14.500px}
-.festive:not(:has(~.home)) .art{display:none}.game .grow b{white-space:nowrap}
+.festive:not(:has(~.home)):not(:has(~.login)) .art{display:none}.game .grow b{white-space:nowrap}
 /* 390-dan dar telefonda yerləşmə dəyişmir, bütöv kiçilir: hər ekranda eyni dizayn (--z main.tsx-dədir) */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-.home,.tabs,.playsheet,.festive{zoom:var(--z,1)}
+.home,.login,.tabs,.playsheet,.festive{zoom:var(--z,1)}
 .me{position:relative}.me h1{padding-right:66px}.me .stat{position:absolute;right:-3px;top:-4px;height:36px;border-radius:12px}
+/* Giriş: ana səhifə ilə eyni lövhələr */
+.login .scroll{display:flex;flex-direction:column;gap:11px;padding:calc(var(--st) + 26px) 16px 22px}
+.stage{flex:1 0 176px;max-height:380px}.stage:before{background:#2c0a14}.stage canvas{position:absolute;inset:1.5px;width:calc(100% - 3px)!important;height:calc(100% - 3px)!important;clip-path:polygon(14.5px 0,100% 0,100% calc(100% - 14.5px),calc(100% - 14.5px) 100%,0 100%,0 14.5px)}.stage>div{position:absolute;inset:1.5px;display:flex;flex-direction:column;justify-content:space-between;padding:13px 16px 12px;background:linear-gradient(#26060fb3,#26060f00 38%,#26060f00 66%,#26060fd9);pointer-events:none;clip-path:polygon(14.5px 0,100% 0,100% calc(100% - 14.5px),calc(100% - 14.5px) 100%,0 100%,0 14.5px)}.stage p{font-size:15.500px;font-weight:650;color:#ffe3a1;text-shadow:0 1px 6px #000}
+.logo,.splash>b{font-size:56px;font-weight:820;line-height:1.12;letter-spacing:-.045em;color:#f3c14f;background:linear-gradient(#fff0b8,#f7c95c 45%,#d4922a);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 3px 5px #000a)}.logo{align-self:flex-start;padding:0 6px 6px 0;margin:0 0 -6px}
+.enter label{font-size:14px;font-weight:650;color:#ffe3a1}.enter input{min-height:46px;padding:0 15px;border-radius:23px;font-size:18px;font-weight:680;background:#0000004d;box-shadow:inset 0 0 0 1.500px var(--edge)}.enter input:focus{outline:0;box-shadow:inset 0 0 0 2px var(--gold),0 0 14px #f3c14f40}.enter input[aria-invalid=true]{box-shadow:inset 0 0 0 2px #ff8a80}.enter [role=alert]{color:#ffb3ab;font-weight:620}
+.enter .frame{position:relative}.frame i{position:absolute;right:-9px;bottom:-9px;display:grid;place-items:center;width:29px;height:29px;border-radius:50%;background:linear-gradient(#ffe08a,#d99c33);color:#2b1403;box-shadow:0 0 0 3px #4a0f20}
+.got{display:grid;gap:3px;font-weight:750;font-size:15.500px;font-variant-numeric:tabular-nums}.got span{display:flex;align-items:center;gap:6px}
+.enter>*{flex-shrink:0}.enter .stage{flex-shrink:0}.enter>.oyna{width:100%}.oyna:disabled{filter:saturate(.55) brightness(.85)}.called{display:flex;align-items:center;gap:11px;text-align:left}.called svg{flex:none}
+.login .cut.row{padding:8px 10px}.login .fine{margin:-3px 0 1px}.fine button{min-height:36px;padding:0 4px;color:#ffe3a1;text-decoration:underline;font-size:13px}
+[data-nav=enter] .hero-card{view-transition-name:pcard}[data-nav=enter] .tabs{view-transition-name:tabs}
+::view-transition-group(pcard){animation-duration:.42s;animation-timing-function:cubic-bezier(.2,.85,.2,1)}::view-transition-group(tabs){animation-duration:.01s}::view-transition-old(tabs){display:none}::view-transition-new(tabs){animation:none}[data-nav=enter]::view-transition-new(root){animation-name:fade}
 /* Ekranlar arası keçid */
 ::view-transition{pointer-events:none}::view-transition-group(root){animation-duration:.26s}::view-transition-image-pair(root){isolation:auto}
 ::view-transition-old(root),::view-transition-new(root){mix-blend-mode:normal;animation-duration:.26s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both}
@@ -211,5 +218,5 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 [data-nav=out]::view-transition-new(root){animation-name:vfront}[data-nav=out]::view-transition-old(root){animation-name:vout;z-index:2}
 [data-nav=tab]::view-transition-new(root){animation-name:fade;animation-duration:.16s}[data-nav=tab]::view-transition-old(root){animation:none}
 @keyframes vin{from{transform:translateX(100%)}}@keyframes vout{to{transform:translateX(100%)}}@keyframes vback{to{transform:translateX(-24%);filter:brightness(.55)}}@keyframes vfront{from{transform:translateX(-24%);filter:brightness(.55)}}
-@media(max-height:700px){.mine{gap:6px}.hand{--w:min(44px,calc((100vw - 16px) / var(--n) - 5px))}.home .hero{flex-basis:150px}.login .hero{min-height:170px}}
+@media(max-height:700px){.mine{gap:6px}.hand{--w:min(44px,calc((100vw - 16px) / var(--n) - 5px))}.home .hero{flex-basis:150px}}
 @media(prefers-reduced-motion:reduce){*,:before,:after{animation-duration:.01ms!important;transition-duration:.01ms!important;animation-iteration-count:1!important}.turn i,.av .ring rect{animation-duration:25s!important}}

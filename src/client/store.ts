@@ -57,7 +57,7 @@ export async function run<T>(p: Promise<T>): Promise<T | undefined> { try { retu
 
 /* ---------- Naviqasiya ---------- */
 /** Ekranlar arası sürüşmə. Dəstəklənməyən və ya zəif cihazda dərhal dəyişir. */
-function slide(dir: 'in' | 'out' | 'tab', p: Partial<S>) {
+function slide(dir: 'in' | 'out' | 'tab' | 'enter', p: Partial<S>) {
   const d = document as Document & { startViewTransition?: (f: () => void) => { finished: Promise<void> } };
   if (!d.startViewTransition || tier() === 0 || s.table || s.wait || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return set(p);
   document.documentElement.dataset.nav = dir;
@@ -81,7 +81,7 @@ net.onOpen = async () => {
   if (!r.table && s.table && !s.table.local && s.table.snap.phase !== 'gameEnd') { set({ table: null }); toast('Oyun siz yox ikən bitdi. Nəticə tarixçədədir'); }
 };
 export async function loadUnread() { try { const f = await net.call('friends', {}); set({ unread: f.friends.reduce((a, x) => a + x.unread, 0) + f.incoming.length }); } catch { /* sonra yenilənəcək */ } }
-export function signedIn(r: { token: string; me: Me }) { LS.set('qosa.token', r.token); set({ me: r.me, stack: [{ n: 'home' }] }); void joinPending(); }
+export function signedIn(r: { token: string; me: Me }) { LS.set('qosa.token', r.token); (s.pending ? set : (p: Partial<S>) => slide('enter', p))({ me: r.me, stack: [{ n: 'home' }] }); void joinPending(); }
 /** Linkdəki masaya otur */
 async function joinPending() {
   const code = s.pending;
