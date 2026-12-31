@@ -15,7 +15,7 @@ export interface TableOpts {
   turnMs: number; handPauseMs: number; graceMs: number; botMs: [number, number]; dealMs: number; passMs: number;
   voice: boolean; ranked: boolean; tournament: string | null;
 }
-export const LIVE: TableOpts = { turnMs: 25000, handPauseMs: 9000, graceMs: 12000, botMs: [900, 2100], dealMs: 1200, passMs: 1300, voice: false, ranked: true, tournament: null };
+export const LIVE: TableOpts = { turnMs: 25000, handPauseMs: 9000, graceMs: 12000, botMs: [900, 2100], dealMs: 2600, passMs: 1300, voice: false, ranked: true, tournament: null };
 
 export interface TableHooks {
   send(seat: number, evs: Ev[], snap: Snap): void;

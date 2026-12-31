@@ -13,7 +13,7 @@ import { Voice } from './voice.ts';
 export type Route =
   | { n: 'home' } | { n: 'friends' } | { n: 'tours' } | { n: 'shop' } | { n: 'profile' }
   | { n: 'create'; bot?: boolean } | { n: 'lobby' } | { n: 'chat'; id: string } | { n: 'user'; id: string } | { n: 'leaders' } | { n: 'league' }
-  | { n: 'tour'; id: string } | { n: 'history' } | { n: 'achievements' } | { n: 'rules' } | { n: 'settings' } | { n: 'join' };
+  | { n: 'tour'; id: string } | { n: 'history' } | { n: 'achievements' } | { n: 'rules' } | { n: 'settings' } | { n: 'join' } | { n: 'show' };
 export interface Reward { xp: number; silver: number; delta: number; achievements: string[] }
 export interface Bubble { seat: number; phrase?: number; emoji?: number; id: number }
 export interface TableState { snap: Snap; evs: Ev[]; seq: number; deadline: number; local: boolean; log: { hand: number; ev: Ev }[]; reward: Reward | null; again: Again | null; coach: Coach | null }
@@ -36,7 +36,7 @@ function linkCode(): string | null {
   return /^[A-Z0-9]{4,8}$/.test(c) ? c : null;
 }
 let s: S = {
-  boot: true, status: 'offline', me: null, config: null, game: (LS.get('qosa.game') as Game) === 'd101' ? 'd101' : 'telefon', stack: [{ n: 'home' }],
+  boot: true, status: 'offline', me: null, config: null, game: (LS.get('qosa.game') as Game) === 'd101' ? 'd101' : 'telefon', stack: new URLSearchParams(location.search).has('effektler') ? [{ n: 'home' }, { n: 'show' }] : [{ n: 'home' }],
   wait: null, table: null, bubbles: [], voiceOn: [], voice: false, invite: null, toasts: [], friendsRev: 0, unread: 0, dm: null, tours: {}, replaced: false, news: null, pending: linkCode(),
 };
 const subs = new Set<() => void>();

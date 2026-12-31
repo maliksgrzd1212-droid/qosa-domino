@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { native } from './net.ts';
 import { Achievements, Chat, Friends, History, Leaders, League, Profile, Rules, Settings, Shop, Tour, Tours, User } from './screens/social.tsx';
 import { Create, Home, Join, Lobby, Login, Wait } from './screens/home.tsx';
+import { Show } from './screens/show.tsx';
 import { TableScreen } from './screens/table.tsx';
 import { api, back, get, hooks, net, run, set, tab, useStore, type Route } from './store.ts';
 import { tileSprites } from './three/tiles.ts';
@@ -19,7 +20,7 @@ function Screen({ r }: { r: Route }) {
   switch (r.n) {
     case 'home': return <Home />; case 'friends': return <Friends />; case 'tours': return <Tours />; case 'shop': return <Shop />; case 'profile': return <Profile />;
     case 'create': return <Create bot={r.bot} />; case 'lobby': return <Lobby />; case 'join': return <Join />; case 'chat': return <Chat id={r.id} />; case 'user': return <User id={r.id} key={r.id} />;
-    case 'leaders': return <Leaders />; case 'league': return <League />; case 'tour': return <Tour id={r.id} />; case 'history': return <History />; case 'achievements': return <Achievements />; case 'rules': return <Rules />; case 'settings': return <Settings />;
+    case 'leaders': return <Leaders />; case 'league': return <League />; case 'tour': return <Tour id={r.id} />; case 'history': return <History />; case 'achievements': return <Achievements />; case 'rules': return <Rules />; case 'settings': return <Settings />; case 'show': return null;
   }
 }
 function App() {
@@ -27,6 +28,7 @@ function App() {
   useEffect(() => { document.querySelector('.page .scroll')?.scrollTo(0, 0); }, [r]);
   let body;
   if (s.table) body = <TableScreen t={s.table} key={s.table.snap.id} />;
+  else if (r.n === 'show') body = <Show />;
   else if (s.boot) body = <div className="splash"><b>Qoşa</b><Loading /></div>;
   else if (s.replaced) body = <div className="splash"><b>Qoşa</b><p>Hesabınız başqa cihazda açıldı.</p><Btn kind="tile" onClick={() => { set({ replaced: false }); net.start(); }}>Burada davam et</Btn></div>;
   else if (!s.me) body = r.n === 'create' && r.bot ? <Screen r={r} /> : <Login />;

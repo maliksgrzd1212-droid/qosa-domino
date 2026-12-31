@@ -25,6 +25,7 @@ Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır. D
 
 - İlk dəfə girənə 9 gedişlik dərs, dəvət linki, oyundan sonra eyni rəqiblərlə revanş.
 - Balıq, 35 xal nokaut və qələbə üçün ayrı animasiya və səs.
+- Hər əldən əvvəl əl masaya girib daşları qarışdırır. Bütün effektlər: Ayarlar → Effektlərə bax və ya `/?effektler`.
 - Qrafika telefonun sürətinə özü uyğunlaşır (Ayarlar → Qrafika).
 - Eyni iki hesab arasında gündə 6-dan artıq oyun reytinqə sayılmır. Server qəfil dayansa, yarımçıq oyunun girişi geri qayıdır.
 
@@ -40,6 +41,10 @@ Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır. D
 ```bash
 npm ci && npm test && npm run build && npm start
 ```
+
+`npm run pentest` müvəqqəti serverə 102 hücum sınağı göndərir (əvvəl `npm run build`).
+
+Şəkil və modellərin mənbəyi: [src/client/media/MENBE.md](src/client/media/MENBE.md).
 
 `npm run e2e` iki brauzer telefonunu real masada oynadır (Playwright lazımdır).
 

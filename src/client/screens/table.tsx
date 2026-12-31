@@ -191,7 +191,7 @@ export function TableScreen({ t }: { t: TableState }) {
       <div className="hand" style={{ '--n': per } as CSSProperties}>
         {snap.my.map((x, i) => {
           const ok = live.has(x), dim = myTurn && !ok && snap.rules.hints;
-          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}${coach?.tile === x ? ' tip' : ''}`} style={{ animationDelay: `${(dealing ? 950 : 0) + Math.min(i, 9) * 55}ms` }}
+          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}${coach?.tile === x ? ' tip' : ''}`} style={{ animationDelay: `${(dealing ? 2150 : 0) + Math.min(i, 9) * 55}ms` }}
             aria-label={`${name(x)}${ok ? ', oynamaq olar' : ''}`} aria-disabled={!ok} onPointerDown={down(x)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!dragged.current) tap(x, e.currentTarget); }}>
             {sprites ? <img src={sprites[x]} alt="" draggable={false} /> : <span className="ph" />}</button>;
         })}

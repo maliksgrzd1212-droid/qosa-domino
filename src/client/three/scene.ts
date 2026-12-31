@@ -2,11 +2,15 @@ import * as THREE from 'three';
 import { applyPlays, TILES, type Board, type End, type Placed, type Play, type Game } from '../../shared/engine.ts';
 import { layoutBoard, type Slot } from '../../shared/layout.ts';
 import { carpetCanvas } from './carpet.ts';
-import { contact, environment, makeRenderer, TD, teaGlass, tileMesh, tileQuality } from './tiles.ts';
+import { contact, environment, makeRenderer, TD, tileMesh, tileQuality } from './tiles.ts';
+import { Hand } from './hand.ts';
+import { steam, teaPhoto } from './tea.ts';
 import { Meter, PIXELS, SHADOW, tier } from '../quality.ts';
 
 const ease = (t: number) => 1 - (1 - t) ** 3;
 const smooth = (t: number) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
+/** Qarışdırma və paylamanın müddəti: server ilk növbəni bundan sonra başladır */
+export const DEAL = 2650;
 const VW = 12; // ekranın eni dünya vahidi ilə
 interface Tween { keep?: boolean; at: number; ms: number; f: (k: number) => void; done?: () => void }
 export interface Choice { key: string; plays: Play[]; end: End }
@@ -33,8 +37,11 @@ export class TableScene {
   private loose = new THREE.Group();
   private eye = new THREE.Vector3();
   private meter = new Meter();
+  /** Daşların lakı üstündən sürüşən parıltı */
+  private glow = new THREE.PointLight('#fff1cf', 0, 9, 1.4);
   private stale = true; // kölgə xəritəsi yenilənməlidir
   private painted = 0;
+  private dead = false;
   reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private canvas: HTMLCanvasElement, private onLost: () => void = () => {}) {
@@ -53,8 +60,10 @@ export class TableScene {
     this.scene.add(this.carpet, this.group, this.loose);
     this.group.add(this.ghosts);
     canvas.addEventListener('webglcontextlost', this.lost);
+    if (tier() === 2) this.scene.add(this.glow);
     this.applyTier();
     this.resize();
+    if (!this.reduced) Hand.load().then((h) => { if (!this.dead) this.hand = h; }, () => { /* əl yüklənməsə, daşlar yenə qarışır */ });
   }
   /** Telefonun gücünə uyğun piksel sıxlığı, kölgə və material */
   applyTier() {
@@ -78,7 +87,7 @@ export class TableScene {
     this.r.setSize(w, h, false);
     const vw = land ? (VW * w) / h : VW, vh = (vw * h) / w;
     this.cam.aspect = w / h;
-    const d = vh / 2 / Math.tan((this.cam.fov * Math.PI) / 360), tilt = 0.2;
+    const d = vh / 2 / Math.tan((this.cam.fov * Math.PI) / 360), tilt = 0.3;
     this.cam.position.set(0, -Math.sin(tilt) * d, Math.cos(tilt) * d); this.eye.copy(this.cam.position);
     this.cam.far = d * 2; this.cam.near = d * 0.3;
     this.cam.lookAt(0, 0, 0); this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
@@ -86,11 +95,11 @@ export class TableScene {
     c.left = -m; c.right = m; c.top = m; c.bottom = -m; c.near = 1; c.far = 40; c.updateProjectionMatrix();
     this.stale = true;
     // Xalça ekrana uyğun toxunur: haşiyə həmişə kənarda görünür
-    const cw = vw * 1.0, ch = vh * 1.045, per = 176 / VW;
+    const cw = vw * 1.03, ch = vh * 1.09, per = 176 / VW;
     const cols = Math.round(cw * per), rows = Math.round(ch * per);
     this.carpet.geometry.dispose();
     this.carpet.geometry = new THREE.PlaneGeometry(cw, ch);
-    this.carpet.position.y = vh * 0.004;
+    this.carpet.position.y = vh * 0.012;
     this.carpet.material.map?.dispose();
     const t = new THREE.CanvasTexture(carpetCanvas(cols, rows, Math.max(cols, rows) > 300 ? 5 : 6));
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.r.capabilities.getMaxAnisotropy();
@@ -225,30 +234,67 @@ export class TableScene {
     });
   }
 
-  /** Köhnə daşlar üzüaşağı çevrilir, iki əl kimi qarışdırılır və yerlərə paylanır */
+  private hand: Hand | null = null;
+  /** Daşlar üzüaşağı çevrilir, əl girib onları masada sürüyərək qarışdırır, sonra yerlərə paylanır */
   deal(seats: { x: number; y: number }[]) {
     this.loose.clear();
     const old = this.tiles; this.tiles = []; this.board = null; this.tweens = this.tweens.filter((t) => t.keep); this.moving.clear();
     if (this.reduced || !seats.length) { old.forEach((g) => this.group.remove(g)); return; }
-    const { top, bottom } = this.insets, c = this.toPlane(this.w / 2, (top + this.h - bottom) / 2), N = Math.max(old.length, tier() ? 18 : 12), s0 = this.fit.s;
-    const to = seats.map((p) => this.toPlane(p.x, p.y));
-    for (let i = 0; i < N; i++) {
-      const g = old[i] ?? tileMesh(i), was = !!old[i], rz = g.rotation.z, a = i * 2.4, R = 0.7 + Math.sqrt(i / N) * 2.7, inner = i % 2 ? 1 : -1;
-      const from = was ? g.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(c.x + Math.cos(a) * 9, c.y + Math.sin(a) * 9, 1);
+    const { top, bottom } = this.insets, c = this.toPlane(this.w / 2, (top + this.h - bottom) / 2), N = Math.max(old.length, tier() ? 28 : 18), s0 = this.fit.s, S = 0.86;
+    const to = seats.map((p) => this.toPlane(p.x, p.y)), low = this.toPlane(this.w / 2, this.h).y - 7;
+    const P = Array.from({ length: N }, (_, i) => {
+      const g = old[i] ?? tileMesh(i % 28), was = !!old[i], a = i * 2.4, R = 0.5 + Math.sqrt(i / N) * 3.5;
+      const from = was ? g.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(c.x + Math.cos(a) * 10, c.y + Math.sin(a) * 12, 0);
       if (was) for (const b of g.children.slice(2)) g.remove(b);
       const under = contact(); under.rotation.y = Math.PI; under.position.z = TD - 0.012; g.add(under);
+      if (!was) g.visible = false;
       this.loose.add(g);
-      const aim = to[i % to.length], out = (i / N) * 0.16, turn = (i * 1.7) % 6.28;
-      this.tween(1500, (k) => {
-        const q = smooth(k / 0.27), w = smooth((k - 0.2) / 0.48), f = smooth((k - 0.7 - out) / 0.14);
-        const an = a + inner * w * 2.6, r = R * (1 + Math.sin(w * Math.PI * 2 + i) * 0.14), x = c.x + Math.cos(an) * r, y = c.y + Math.sin(an) * r * 0.82;
-        let px = from.x + (x - from.x) * q, py = from.y + (y - from.y) * q;
-        px += (aim.x - px) * f; py += (aim.y - py) * f;
-        const flip = was ? q : 1, s = (s0 + (0.82 - s0) * q) * (1 - f * 0.35);
-        g.position.set(px, py, flip * TD * s + Math.sin(q * Math.PI) * (was ? 1.3 : 0.4) + (i % 3) * 0.12 * w * (1 - f) + Math.sin(f * Math.PI) * 1.2);
-        g.scale.setScalar(s); g.rotation.set(0, flip * Math.PI, (was ? rz * (1 - q) : 0) + turn * q + inner * w * 2);
-      }, 0, () => { this.loose.remove(g); }, undefined, true);
-    }
+      return { g, was, from, rz: g.rotation.z, x: Math.cos(a) * R, y: Math.sin(a) * R * 0.9, r: (i * 1.7) % 6.28, vx: 0, vy: 0, w: 0, z: 0, lift: (i % 3) * 0.05 };
+    });
+    // Əlin yolu: aşağıdan girir, iki dairə cızır, geri çəkilir
+    const path = (t: number) => {
+      const u = Math.min(1, Math.max(0, (t - 0.62) / 1.2)), a = -1.3 + u * Math.PI * 3.6, en = 1 - smooth((t - 0.22) / 0.42), ex = smooth((t - 1.78) / 0.45), off = en + ex;
+      return { x: Math.cos(a) * 1.5 + 0.35 + off * 1.6, y: Math.sin(a) * 1.75 - 0.3 + off * (low - c.y), on: off < 0.5, rot: 0.2 + Math.cos(a) * 0.16 - off * 0.1, lift: off };
+    };
+    const hand = this.hand; if (hand) { this.scene.add(hand.root); hand.root.visible = false; }
+    let sim = 0.5, prev = path(sim);
+    const step = (dt: number) => {
+      sim += dt; const h = path(sim), hx = (h.x - prev.x) / dt, hy = (h.y - prev.y) / dt; prev = h;
+      for (const p of P) {
+        if (h.on) {
+          // Ovuc və barmaqlar altındakı daşı özü ilə sürüyür, kənardakını itələyir
+          const dx = p.x - h.x, dy = (p.y - h.y - 0.7) / 1.5, d = Math.hypot(dx, dy), f = Math.max(0, 1 - d / 2.1);
+          if (f) { const k = Math.min(1, dt * 15 * f); p.vx += (hx * 0.85 - p.vx) * k; p.vy += (hy * 0.85 - p.vy) * k; p.w += (dx * hy - dy * hx) * f * dt * 2.6; }
+        }
+        const lim = Math.hypot(p.x / 4.3, p.y / 5); if (lim > 1) { p.vx -= p.x * dt * 9 * (lim - 0.8); p.vy -= p.y * dt * 9 * (lim - 0.8); }
+      }
+      for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+        const p = P[i], q = P[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 0.01, o = 1.16 - d;
+        if (o <= 0) continue;
+        const k = o * 0.16, nx = dx / d, ny = dy / d, v = ((q.vx - p.vx) * nx + (q.vy - p.vy) * ny) * 0.3;
+        p.x -= nx * k; p.y -= ny * k; q.x += nx * k; q.y += ny * k;
+        if (v < 0) { p.vx += nx * v; p.vy += ny * v; q.vx -= nx * v; q.vy -= ny * v; p.w += v * 0.5; q.w -= v * 0.4; }
+      }
+      const fr = Math.exp(-dt * 5);
+      for (const p of P) { p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.w * dt; p.vx *= fr; p.vy *= fr; p.w *= fr; }
+    };
+    const T = DEAL / 1000;
+    this.tween(DEAL, (k) => {
+      const t = k * T;
+      while (sim < Math.min(t, 2.05)) step(1 / 90);
+      if (hand) {
+        const h = path(t); hand.root.visible = t > 0.2 && t < 2.24;
+        hand.root.position.set(c.x + h.x, c.y + h.y, 1.18 + h.lift * 1.5); hand.root.rotation.set(-0.05 - h.lift * 0.12, 0, h.rot); hand.pose(t);
+      }
+      P.forEach((p, i) => {
+        const q = smooth(t / 0.5), f = smooth((t - 2.02 - (i / N) * 0.26) / 0.3), aim = to[i % to.length], flip = p.was ? q : 1, s = (s0 + (S - s0) * q) * (1 - f * 0.3);
+        let x = p.from.x + (c.x + p.x - p.from.x) * q, y = p.from.y + (c.y + p.y - p.from.y) * q;
+        x += (aim.x - x) * f; y += (aim.y - y) * f;
+        p.g.visible = f < 1;
+        p.g.position.set(x, y, flip * TD * s + Math.sin(q * Math.PI) * (p.was ? 1.3 : 0.3) + p.lift * q * (1 - f) + Math.sin(f * Math.PI) * 1.2);
+        p.g.scale.setScalar(s); p.g.rotation.set(0, flip * Math.PI, (p.was ? p.rz * (1 - q) : 0) + p.r * q);
+      });
+    }, 0, () => { for (const p of P) this.loose.remove(p.g); if (hand) this.scene.remove(hand.root); }, undefined, true);
   }
 
   /** Lövhədəki daşları növbə ilə tərpədir, sonda öz yerinə qoyur */
@@ -256,7 +302,7 @@ export class TableScene {
     this.tiles.forEach((g, i) => { const s = this.slots[i], p = this.board!.order[i]; if (!this.busy(i)) this.tween(ms, (k) => { this.pose(g, s, p); f(g, k, i, s); }, i * step, () => this.pose(g, s, p), i); });
   }
   /** Əl qazanıldı: daşlar növbə ilə tullanıb fırlanır */
-  hop() { if (!this.reduced) this.each(560, 34, (g, k) => { g.position.z = Math.sin(k * Math.PI) * 1.1; g.rotation.y = smooth(k) * Math.PI * 2; }); }
+  hop() { this.glint(); if (!this.reduced) this.each(560, 34, (g, k) => { g.position.z = Math.sin(k * Math.PI) * 1.1; g.rotation.y = smooth(k) * Math.PI * 2; }); }
   /** Balıq: zəncir suda üzən balıq kimi dalğalanır */
   fish() {
     if (this.reduced) return;
@@ -278,6 +324,12 @@ export class TableScene {
   /** Oyun qazanıldı: nar dənələri və qızıl yağır */
   win() { if (this.reduced) return; this.hop(); this.seeds(tier() === 2 ? 130 : tier() ? 80 : 40, true); }
 
+  /** İşıq zolağı lövhənin üstündən keçir */
+  glint() {
+    if (this.reduced || !this.glow.parent) return;
+    const a = this.toPlane(0, this.h * 0.25), b = this.toPlane(this.w, this.h * 0.7);
+    this.tween(850, (k) => { const q = smooth(k); this.glow.position.set(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q, 3.4); this.glow.intensity = Math.sin(k * Math.PI) * 34; }, 0, () => { this.glow.intensity = 0; }, undefined, true);
+  }
   private shake(p: number) { this.tween(520, (k) => { const e = (1 - k) ** 2 * p; this.cam.position.set(this.eye.x + Math.sin(k * 47) * e, this.eye.y + Math.cos(k * 39) * e, this.eye.z); }, 0, () => { this.cam.position.copy(this.eye); }, undefined, true); }
   private ring(color: string, n: number, ms: number) {
     const o = this.slots[this.slots.length - 1]; if (!o) return;
@@ -317,6 +369,7 @@ export class TableScene {
   /** Xal yazanda uclardakı daşlar bir anlıq qalxır */
   celebrate(ends: number[]) {
     if (this.reduced) return;
+    this.glint();
     for (const i of ends) { const g = this.tiles[i]; if (g && !this.busy(i)) this.tween(420, (k) => { g.position.z = Math.sin(k * Math.PI) * 0.55; }, 0, () => { g.position.z = 0; }); }
   }
 
@@ -325,7 +378,6 @@ export class TableScene {
     this.tweens.push({ keep, at: performance.now() + delay, ms, f, done: () => { if (tile !== undefined) this.moving.delete(tile); done?.(); } });
     this.kick();
   }
-  private dead = false;
   private kick() { if (!this.raf && !this.dead) this.raf = requestAnimationFrame(this.frame); }
   private frame = () => {
     this.raf = 0;
@@ -382,6 +434,7 @@ function ghostTex(wide: boolean) {
 }
 
 /** Ana səhifədəki natürmort: xalça, telefon düzülüşü və armudu stəkan */
+const TEA = { x: 1.42, y: -3.0 };
 export function renderHero(canvas: HTMLCanvasElement): () => void {
   const r = makeRenderer(canvas);
   const s = new THREE.Scene();
@@ -404,15 +457,24 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
   put(3, 5, -0.2, 2.02, 0, 0); put(5, 0, -0.2, -2.02, 0, Math.PI * 0); put(6, 6, 2.88, 0, 0, 0); put(4, 2, -3.79, 0, 0, -H);
   const lean = put(6, 1, 3.3, 3.0, 0.05, 0.5); lean.rotation.x = 0.1;
   put(2, 2, -3.2, -2.7, 0, 0.7);
-  const tea = teaGlass(); tea.position.set(2.35, -2.55, 0); tea.scale.setScalar(1.12); s.add(tea);
+  const tea = teaPhoto(() => { if (!raf) draw(); }); tea.position.set(TEA.x, TEA.y, 0); s.add(tea);
+  const mist = steam(); mist.position.set(TEA.x, TEA.y, 0); s.add(mist);
   const cam = new THREE.PerspectiveCamera(30, 1, 0.5, 60);
   let raf = 0; const t0 = performance.now();
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const draw = () => {
+  let seen = true, last = 0;
+  const draw = (now = performance.now()) => {
+    raf = 0;
+    const live = !still && tier() > 0 && seen;
+    if (live && now - t0 > 1600 && now - last < 31) { raf = requestAnimationFrame(draw); return; }
+    last = now;
+    const T = (now - t0) / 1000, d = still ? 0 : Math.min(1, T / 4);
+    mist.material.uniforms.t.value = still ? 7 : T + 7;
     const k = still ? 1 : Math.min(1, (performance.now() - t0) / 1500), e = 1 - (1 - k) ** 4;
-    cam.position.set(-1.6 + (1 - e) * 2.4, -10.2 - (1 - e) * 1.4, 8.6 + (1 - e) * 3); cam.up.set(0, 0, 1); cam.lookAt(0, 0.15, 0.2);
+    cam.position.set(-1.6 + (1 - e) * 2.4 + Math.sin(T * 0.28) * 0.55 * d, -10.2 - (1 - e) * 1.4, 8.6 + (1 - e) * 3); cam.up.set(0, 0, 1); cam.lookAt(0, 0.15, 0.2);
+    tea.quaternion.copy(cam.quaternion); mist.quaternion.copy(cam.quaternion);
     r.render(s, cam);
-    if (k < 1) raf = requestAnimationFrame(draw);
+    if (k < 1 || live) raf = requestAnimationFrame(draw);
   };
   const size = () => {
     const b = canvas.parentElement!.getBoundingClientRect(); if (!b.width) return;
@@ -421,5 +483,6 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
     cancelAnimationFrame(raf); draw();
   };
   const ro = new ResizeObserver(size); ro.observe(canvas.parentElement!); size();
-  return () => { cancelAnimationFrame(raf); ro.disconnect(); t.dispose(); r.dispose(); };
+  const io = new IntersectionObserver(([x]) => { seen = x.isIntersecting; if (seen && !raf) draw(); }); io.observe(canvas);
+  return () => { seen = false; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); t.dispose(); r.dispose(); };
 }

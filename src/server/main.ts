@@ -12,7 +12,7 @@ const list = (v?: string) => (v ?? '').split(',').map((s) => s.trim()).filter(Bo
 
 export interface ServerOpts { port: number; db: string; webDir?: string; adminPassword?: string; origins?: string[]; trustProxy?: boolean; hub?: Partial<HubOpts>; /** Bir bağlantıdan saniyədə mesaj */ msgRate?: number }
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
 /** Capacitor tətbiqinin öz mənşələri */
 const APP_ORIGINS = ['https://localhost', 'http://localhost', 'capacitor://localhost'];
 
@@ -142,8 +142,11 @@ export function startServer(o: ServerOpts) {
     throw new Err('Tapılmadı');
   }
 
+  /** «//» kimi ünvan new URL-i partladır, sorğu isə cavabsız asılı qalır */
+  const urlOf = (r: IncomingMessage) => { try { return new URL(r.url ?? '/', 'http://x'); } catch { return null; } };
   const http = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://x');
+    const url = urlOf(req);
+    if (!url) { res.statusCode = 400; return void res.end(); }
     if (url.pathname === '/health') { res.setHeader('Content-Type', 'application/json'); return void res.end('{"ok":true}'); }
     if (url.pathname.startsWith('/admin/api/')) {
       headers(res, false); res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
@@ -168,8 +171,9 @@ export function startServer(o: ServerOpts) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
   const perIp = new Map<string, number>();
   http.on('upgrade', (req, sock, head) => {
+    sock.on('error', () => sock.destroy());
     const no = (c: string) => { sock.write(`HTTP/1.1 ${c}\r\nConnection: close\r\n\r\n`); sock.destroy(); };
-    if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws') return no('404 Not Found');
+    if (urlOf(req)?.pathname !== '/ws') return no('404 Not Found');
     const or = req.headers.origin;
     if (or) {
       let same = false;
@@ -185,14 +189,14 @@ export function startServer(o: ServerOpts) {
     const ip = ipOf(req);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     const c: Client = { uid: null, ip, send: (p) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ p })); }, close: (code) => ws.close(code) };
-    const rate = o.msgRate ?? 15;
-    let tokens = 40, last = Date.now();
+    const rate = o.msgRate ?? 15, burst = Math.max(40, rate);
+    let tokens = burst, last = Date.now();
     alive.set(ws, true);
     ws.on('pong', () => alive.set(ws, true));
     ws.on('error', () => ws.terminate());
     ws.on('message', async (raw, bin) => {
       const now = Date.now();
-      tokens = Math.min(40, tokens + ((now - last) / 1000) * rate); last = now;
+      tokens = Math.min(burst, tokens + ((now - last) / 1000) * rate); last = now;
       if (--tokens < 0) return ws.close(4008);
       let i: unknown;
       try {

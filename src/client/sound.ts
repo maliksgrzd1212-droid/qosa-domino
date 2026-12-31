@@ -72,7 +72,8 @@ export const sfx = {
   lose() { [5, 4, 2, 0].forEach((i, k) => pluck(SHUR[i] / 2, k * 0.17, 0.35)); },
   tap() { clack(0.25); },
   msg() { pluck(523.3, 0, 0.2); },
-  shuffle() { for (let i = 0; i < 7; i++) setTimeout(() => clack(0.3 + Math.random() * 0.3), i * 70 + Math.random() * 30); },
+  /** Əl daşları sürüyür: sıx, qeyri-bərabər tıqqıltı, sonda paylama */
+  shuffle() { for (let i = 0; i < 24; i++) setTimeout(() => clack(0.12 + Math.random() * 0.3), 560 + i * 54 + Math.random() * 40); for (let i = 0; i < 6; i++) setTimeout(() => clack(0.4), 2080 + i * 70); },
 };
 export function buzz(s: 'light' | 'medium' | 'heavy' = 'light') {
   if (!prefs.haptic) return;

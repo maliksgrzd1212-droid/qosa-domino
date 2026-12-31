@@ -22,7 +22,7 @@ function faceTexture(a: number, b: number): THREE.CanvasTexture {
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = q; g.fill();
   };
   // [a] yuxarı yarıda, [b] aşağı yarıda
-  [a, b].forEach((n, i) => { for (const [px, py] of PIPS[n]) pip(S / 2 + px * 31, S / 2 + i * S - py * 31, 12.5); });
+  [a, b].forEach((n, i) => { for (const [px, py] of PIPS[n]) pip(S / 2 + px * 31, S / 2 + i * S - py * 31, 14); });
   g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(15, S + 1.5, S - 30, 2.5);
   g.fillStyle = 'rgba(40,26,24,.85)'; g.fillRect(15, S - 1.8, S - 30, 3.2);
   const q = g.createRadialGradient(S / 2 - 3, S - 3, 1, S / 2, S, 9);
@@ -33,20 +33,42 @@ function faceTexture(a: number, b: number): THREE.CanvasTexture {
   return t;
 }
 
+/** Sümük: uzununa nazik damarlar və kənara doğru azca tündləşən ton. Hər variantın damarı fərqlidir. */
+function boneTexture(seed: number): THREE.CanvasTexture {
+  const W = 128, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!;
+  let s = seed * 7919 + 13; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = ['#f3e3c4', '#efdcb8', '#f5e7cb'][seed % 3]; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * W, w = (rnd() - 0.5) * 22;
+    g.beginPath(); g.moveTo(x, -4); g.bezierCurveTo(x + w, H * 0.3, x - w, H * 0.7, x + w * 0.4, H + 4);
+    g.strokeStyle = rnd() < 0.6 ? `rgba(150,98,44,${0.05 + rnd() * 0.1})` : `rgba(255,252,240,${0.12 + rnd() * 0.2})`; g.lineWidth = 0.6 + rnd() * 2.6; g.stroke();
+  }
+  for (const [x0, y0, x1, y1, d] of [[0, 0, W, 0, 15], [W, 0, 0, 0, 15], [0, 0, 0, H, 15], [0, H, 0, 0, 15]]) {
+    const L = Math.hypot(x1 - x0, y1 - y0), q = g.createLinearGradient(x0, y0, x1, y1);
+    q.addColorStop(0, 'rgba(122,72,26,.34)'); q.addColorStop(d / L, 'rgba(122,72,26,0)'); g.fillStyle = q; g.fillRect(0, 0, W, H);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 let bodyGeo: THREE.BufferGeometry, faceGeo: THREE.PlaneGeometry;
-let ivory: THREE.Material, base: THREE.Material;
+let ivory: THREE.Material[], base: THREE.Material;
 const faces: THREE.MeshStandardMaterial[] = [];
 export function tileMesh(tile: number): THREE.Group {
   if (!bodyGeo) {
     const top = new RoundedBoxGeometry(TW, TH, 0.26, 4, 0.085), bot = new RoundedBoxGeometry(TW, TH, 0.2, 3, 0.07);
     top.translate(0, 0, TD - 0.13); bot.translate(0, 0, 0.1);
     bodyGeo = mergeGeometries([top, bot], true)!;
+    // Toxuma daşın üstünə düz baxışla oturur
+    const P = bodyGeo.getAttribute('position'), U = bodyGeo.getAttribute('uv');
+    for (let i = 0; i < P.count; i++) U.setXY(i, P.getX(i) / TW + 0.5, P.getY(i) / TH + 0.5);
     faceGeo = new THREE.PlaneGeometry(TW - 0.06, TH - 0.06);
-    ivory = new THREE.MeshPhysicalMaterial({ color: '#efdcb9', roughness: 0.4, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.6 });
-    base = new THREE.MeshPhysicalMaterial({ color: '#187a74', roughness: 0.45, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.4 });
+    ivory = [0, 1, 2].map((i) => new THREE.MeshPhysicalMaterial({ map: boneTexture(i), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.2, envMapIntensity: 0.55 }));
+    base = new THREE.MeshPhysicalMaterial({ color: '#0f6f69', roughness: 0.42, clearcoat: 0.4, clearcoatRoughness: 0.25, envMapIntensity: 0.32 });
   }
   const g = new THREE.Group();
-  const m = new THREE.Mesh(bodyGeo, [ivory, base]);
+  const m = new THREE.Mesh(bodyGeo, [ivory[tile % 3], base]);
   m.castShadow = m.receiveShadow = true;
   g.add(m);
   const [a, b] = TILES[tile];
@@ -60,7 +82,7 @@ export function tileMesh(tile: number): THREE.Group {
 /** Yüngül rejimdə lak qatı (clearcoat) söndürülür: şeyder təxminən iki dəfə ucuzlaşır */
 export function tileQuality(high: boolean) {
   if (!bodyGeo) tileMesh(0);
-  for (const [m, c] of [[ivory, 0.45], [base, 0.35]] as [THREE.MeshPhysicalMaterial, number][]) { const v = high ? c : 0; if (m.clearcoat !== v) { m.clearcoat = v; m.needsUpdate = true; } }
+  for (const [m, c] of [...ivory.map((m) => [m, 0.6]), [base, 0.4]] as [THREE.MeshPhysicalMaterial, number][]) { const v = high ? c : 0; if (m.clearcoat !== v) { m.clearcoat = v; m.needsUpdate = true; } }
 }
 
 let blobGeo: THREE.PlaneGeometry, blobMat: THREE.MeshBasicMaterial;
@@ -114,28 +136,4 @@ export async function tileSprites(): Promise<string[]> {
   }
   r.dispose(); r.forceContextLoss();
   return (sprites = out);
-}
-
-/** Armudu stəkan, nəlbəki və çay */
-export function teaGlass(): THREE.Group {
-  const g = new THREE.Group();
-  const v = (p: number[][]) => p.map(([x, y]) => new THREE.Vector2(x, y));
-  const prof = [[0, 0.06], [0.36, 0.06], [0.42, 0.1], [0.5, 0.32], [0.52, 0.52], [0.46, 0.78], [0.37, 1.0], [0.36, 1.14], [0.42, 1.36], [0.5, 1.56], [0.53, 1.66]];
-  const curve = new THREE.SplineCurve(v(prof.slice(1))).getPoints(40);
-  const glass = new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(0, 0.06), ...curve], 56),
-    new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.03, transparent: true, opacity: 0.2, side: THREE.DoubleSide, envMapIntensity: 2.6, depthWrite: false, clearcoat: 1 }));
-  const inner = curve.filter((p) => p.y < 1.42).map((p) => new THREE.Vector2(p.x * 0.93, p.y + 0.03));
-  const tea = new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(0, 0.1), ...inner, new THREE.Vector2(0, inner.at(-1)!.y)], 48),
-    new THREE.MeshPhysicalMaterial({ color: '#a8320a', emissive: '#7a1c02', emissiveIntensity: 0.55, roughness: 0.08, transparent: true, opacity: 0.93, envMapIntensity: 1.1 }));
-  const gold = new THREE.MeshStandardMaterial({ color: '#e0a63d', metalness: 1, roughness: 0.22 });
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.013, 10, 64), gold); rim.rotation.x = Math.PI / 2; rim.position.y = 1.66;
-  const china = new THREE.MeshPhysicalMaterial({ color: '#f4ede0', roughness: 0.2, clearcoat: 1, side: THREE.DoubleSide });
-  const dish = new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(v([[0, 0.03], [0.5, 0.03], [0.78, 0.07], [1.02, 0.2]])).getPoints(20), 64), china);
-  const dr = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.018, 8, 80), gold); dr.rotation.x = Math.PI / 2; dr.position.y = 0.2;
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.02, 8, 80), new THREE.MeshStandardMaterial({ color: '#1f8d86', roughness: 0.3 })); band.rotation.x = Math.PI / 2; band.position.y = 0.085;
-  g.add(tea, glass, rim, dish, dr, band);
-  g.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = o !== glass; o.receiveShadow = o === dish; } });
-  g.rotation.x = Math.PI / 2; // Y yuxarı → Z yuxarı
-  const wrap = new THREE.Group(); wrap.add(g);
-  return wrap;
 }
