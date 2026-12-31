@@ -8,6 +8,8 @@ import { Db, newId, randCode, sha, type UserRow } from './db.ts';
 import { verifyIdToken } from './oauth.ts';
 
 export class Err extends Error {}
+/** Eyni iki hesab arasında gündə neçə oyun reytinqə sayılır (öz ikinci hesabını udmağa qarşı) */
+export const PAIR_DAILY = 6;
 export const rng: Rng = () => randomBytes(6).readUIntBE(0, 6) / 2 ** 48;
 
 export interface Client { send(p: Push): void; close(code?: number): void; uid: string | null; ip: string; tokenHash?: string; nonce?: string }
@@ -16,7 +18,9 @@ interface Live { table: Table; private: boolean; tour?: { id: string; round: num
 interface TourPlayer { uid: string | null; name: string; avatar: number }
 interface Tour { id: string; game: Game; size: number; fee: number; status: 'open' | 'live' | 'done'; players: TourPlayer[]; rounds: { a: number | null; b: number | null; winner: 0 | 1 | -1; live: boolean }[][]; startAt: number | null; champion: number | null; timer?: ReturnType<typeof setTimeout> }
 
-export interface HubOpts { table?: Partial<TableOpts>; tourWaitMs?: number; tourGapMs?: number; guestsPerHour?: number; config: Config; googleAud: string[]; appleAud: string[] }
+interface After { rules: Rules; seats: SeatInfo[]; uids: string[]; want: Set<string>; private: boolean; voice: boolean; timer: ReturnType<typeof setTimeout> }
+
+export interface HubOpts { rematchMs?: number; table?: Partial<TableOpts>; tourWaitMs?: number; tourGapMs?: number; guestsPerHour?: number; config: Config; googleAud: string[]; appleAud: string[] }
 
 const BOT_NAMES = ['Usta Rəsul', 'Balaxan', 'Ağadadaş', 'Mirzə', 'Sənəm', 'Kəblə Nəcəf', 'Gülağa', 'Xanım', 'Dadaş', 'Zivər', 'Əlövsət', 'Məşədi'];
 const ACH: { key: string; title: string; text: string; goal: number; have: (d: Db, u: UserRow) => number }[] = [
@@ -71,30 +75,46 @@ export class Hub {
   live = new Map<string, Live>();
   where = new Map<string, string>();
   tours = new Map<string, Tour>();
+  /** Bitmiş masalar: revanş üçün qısa müddət yadda qalır */
+  after = new Map<string, After>();
   private ads = new Map<string, { uid: string; at: number }>();
   private guestBy = new Map<string, number[]>();
   private weekTimer: ReturnType<typeof setInterval>;
 
   constructor(public db: Db, private o: HubOpts) {
+    this.recover();
     this.rollWeek();
     this.weekTimer = setInterval(() => { this.rollWeek(); this.sweep(); }, 60e3);
     this.weekTimer.unref?.();
     for (const g of GAMES) this.openTour(g);
   }
+  /** Server gözlənilmədən dayanıbsa: girişi tutulmuş, amma yekunu yazılmamış oyunların gümüşü qaytarılır */
+  private recover() {
+    const rows = this.db.all<{ uid: string; id: string; n: number }>("SELECT l.uid,substr(l.reason,7) id,-l.delta n FROM ledger l WHERE l.reason LIKE 'entry:%' AND l.at>? AND NOT EXISTS(SELECT 1 FROM matches m WHERE m.id=substr(l.reason,7)) AND NOT EXISTS(SELECT 1 FROM ledger r WHERE r.uid=l.uid AND r.reason='restart:'||substr(l.reason,7))", Date.now() - 7 * DAY);
+    this.db.tx(() => { for (const r of rows) this.db.pay(r.uid, 'silver', r.n, `restart:${r.id}`); });
+  }
+  /** Son 24 saatda bu masadakı canlı oyunçulardan hər hansı ikisi artıq çox oynayıbmı */
+  private farmed(uids: string[]) {
+    return uids.some((a, i) => uids.slice(i + 1).some((b) => this.db.get<{ n: number }>('SELECT count(*) n FROM match_players x JOIN match_players y ON y.match=x.match AND y.uid=? WHERE x.uid=? AND x.at>? AND x.points>0', b, a, Date.now() - DAY)!.n >= PAIR_DAILY));
+  }
   stop() {
     clearInterval(this.weekTimer);
-    for (const l of this.live.values()) l.table.destroy();
-    for (const t of this.tours.values()) clearTimeout(t.timer);
+    for (const a of this.after.values()) clearTimeout(a.timer);
+    // Server planlı dayananda yarımçıq oyunların girişi geri qaytarılır
+    for (const l of this.live.values()) { l.table.destroy(); l.table.seats.forEach((s, i) => { if (s.uid && !l.table.left[i] && l.paid.includes(s.uid)) this.db.pay(s.uid, 'silver', P.ENTRY, `restart:${l.table.id}`); }); }
+    for (const t of this.tours.values()) { clearTimeout(t.timer); t.players.forEach((p, i) => { if (p.uid && this.aliveIn(t, i)) this.db.pay(p.uid, 'silver', t.fee, 'restart:tour'); }); }
   }
 
   push(uid: string, p: Push) { this.clients.get(uid)?.send(p); }
   pushMe(uid: string) { if (this.clients.has(uid)) this.push(uid, { t: 'me', me: this.db.me(uid) }); }
 
   private attach(c: Client, uid: string) {
+    // Eyni bağlantıda başqa hesaba keçid: əvvəlki hesab onlayn görünüb qalmasın
+    if (c.uid && c.uid !== uid) this.disconnect(c);
     const old = this.clients.get(uid);
     if (old && old !== c) { old.uid = null; old.send({ t: 'replaced' }); old.close(4001); }
     c.uid = uid;
-    this.clients.set(uid, c);
+    this.clients.set(uid, c); this.db.active(uid);
     this.db.run('UPDATE users SET seen=? WHERE id=?', Date.now(), uid);
     const l = this.liveOf(uid);
     if (l) l.table.setConnected(l.table.seatOf(uid), true);
@@ -104,6 +124,7 @@ export class Hub {
     const uid = c.uid;
     if (!uid || this.clients.get(uid) !== c) return;
     this.clients.delete(uid);
+    for (const [id, a] of this.after) if (a.uids.includes(uid)) this.noRematch(id, uid);
     this.db.run('UPDATE users SET seen=? WHERE id=?', Date.now(), uid);
     const l = this.liveOf(uid);
     if (l) { const s = l.table.seatOf(uid); if (s >= 0) { l.table.setConnected(s, false); this.setVoice(l, s, false); } }
@@ -142,7 +163,7 @@ export class Hub {
       const u = typeof p.token === 'string' && p.token.length < 100 ? this.db.bySession(p.token) : undefined;
       if (u?.banned) throw new Err('Hesab bloklanıb');
       if (u) { c.tokenHash = sha(p.token as string); this.attach(c, u.id); }
-      return { me: u ? this.db.me(u.id) : null, config: this.o.config, table: !!(u && this.liveOf(u.id)) };
+      return { me: u ? this.db.me(u.id) : null, config: this.o.config, table: !!(u && this.liveOf(u.id)), news: this.db.news() };
     },
     guest: (c: Client, p: { name?: unknown; avatar?: unknown }): Api['guest'][1] => {
       const now = Date.now();
@@ -164,6 +185,8 @@ export class Hub {
       const col = provider === 'google' ? 'google_sub' : 'apple_sub';
       const known = this.db.get<UserRow>(`SELECT * FROM users WHERE ${col}=?`, id.sub);
       if (known) { if (known.banned) throw new Err('Hesab bloklanıb'); return this.login(c, known); }
+      // Oğurlanmış sessiya ilə hesabı başqa Google/Apple-a köçürmək olmaz
+      if (c.uid && this.db.user(c.uid)?.[col]) throw new Err('Bu hesab artıq başqa girişə bağlıdır. Əvvəlcə çıxın');
       if (c.uid) { this.db.run(`UPDATE users SET ${col}=? WHERE id=?`, id.sub, c.uid); return this.login(c, this.db.user(c.uid)!); }
       let name = 'Oyunçu';
       try { name = nameOf(String(p.name ?? id.name ?? '').slice(0, 16)); } catch { /* standart ad qalır */ }
@@ -238,11 +261,12 @@ export class Hub {
       this.host(u.id, parseRules(p.rules), code, false);
       return true;
     },
-    join: (u: UserRow, p: { id?: unknown; code?: unknown }) => {
+    join: (u: UserRow, p: { id?: unknown; code?: unknown }, c: Client) => {
       let w: Waiting | undefined;
       if (p.code !== undefined) {
         const code = str(p.code, 10, 'Parol').toUpperCase();
-        this.throttle(`join:${u.id}`, 10, 60e3);
+        // Yeni qonaq hesabları açıb parol təxmin etməyin qarşısı şəbəkə üzrə limitlə alınır
+        this.throttle(`join:${u.id}`, 10, 60e3); this.throttle(`joinip:${c.ip}`, 60, 60e3);
         w = [...this.waiting.values()].find((x) => x.code && x.code.length === code.length && timingSafeEqual(Buffer.from(sha(x.code)), Buffer.from(sha(code))));
         if (!w) throw new Err('Bu parolla masa tapılmadı');
       } else {
@@ -284,6 +308,23 @@ export class Hub {
       const w = this.waitOf(u.id);
       this.push(u.id, { t: 'wait', room: w ? this.room(w, u.id) : null });
       return !!w;
+    },
+    rematch: (u: UserRow, p: { id?: unknown; ok?: unknown }) => {
+      const id = str(p.id, 20, 'Masa'), a = this.after.get(id);
+      if (!a || !a.uids.includes(u.id)) { if (p.ok === true) throw new Err('Revanş vaxtı bitib'); return true; }
+      if (p.ok !== true) { this.noRematch(id, u.id); return true; }
+      this.free(u);
+      a.want.add(u.id);
+      if (a.want.size < a.uids.length) { for (const x of a.uids) this.push(x, { t: 'rematch', id, want: [...a.want], need: a.uids.length }); return true; }
+      // Hamı razıdır: hər kəsi yenidən yoxla, sonra eyni yerlərlə yeni masa
+      const bad = a.uids.find((x) => { const r = this.db.user(x); return !r || r.banned || this.where.has(x) || this.inTour(x) || r.silver < P.ENTRY || a.uids.some((y) => y !== x && this.blocked(x, y)); });
+      if (bad) { this.noRematch(id, bad); return true; }
+      clearTimeout(a.timer); this.after.delete(id);
+      const nid = newId();
+      this.db.tx(() => { for (const x of a.uids) if (!this.db.pay(x, 'silver', -P.ENTRY, `entry:${nid}`)) throw new Err('Gümüş çatmır'); });
+      this.open(nid, a.rules, a.seats.map((s) => (s.uid ? this.info(s.uid, a.rules.game) : s)), { voice: a.voice }, { private: a.private, paid: a.uids });
+      for (const x of a.uids) this.pushMe(x);
+      return true;
     },
     leaveTable: (u: UserRow) => {
       const { l, s } = this.seat(u.id);
@@ -383,11 +424,15 @@ export class Hub {
     /* Cədvəllər */
     leaders: (u: UserRow, p: { game?: unknown; period?: unknown; kind?: unknown }): P.LeaderRow[] => {
       const g = oneOf(p.game, GAMES, 'Oyun'), per = oneOf(p.period, ['week', 'month', 'all'] as const, 'Müddət'), kind = oneOf(p.kind, ['rating', 'active'] as const, 'Cədvəl');
+      const ck = `${g}:${per}:${kind}`, hit = this.tables.get(ck);
+      if (hit && Date.now() - hit.at < 10e3) return hit.rows.map((r) => ({ ...r, me: r.id === u.id }));
       const since = per === 'week' ? weekStart() : per === 'month' ? monthStart() : 0;
       const rows = kind === 'rating' && per === 'all'
         ? this.db.all<P.LeaderRow>('SELECT u.id,u.name,u.avatar,r.rating value FROM ratings r JOIN users u ON u.id=r.uid WHERE r.game=? AND r.games>0 AND u.banned=0 ORDER BY r.rating DESC,r.wins DESC LIMIT 100', g)
         : this.db.all<P.LeaderRow>(`SELECT u.id,u.name,u.avatar,${kind === 'rating' ? 'sum(m.delta)' : 'count(*)'} value FROM match_players m JOIN users u ON u.id=m.uid WHERE m.game=? AND m.at>=? AND u.banned=0 GROUP BY m.uid ORDER BY value DESC LIMIT 100`, g, since);
-      return rows.map((r, i) => ({ ...r, rank: i + 1, me: r.id === u.id }));
+      const out = rows.map((r, i) => ({ ...r, rank: i + 1, me: r.id === u.id }));
+      this.tables.set(ck, { at: Date.now(), rows: out });
+      return out;
     },
     league: (u: UserRow): Api['league'][1] => {
       const rows = this.leagueRows(u.league, weekStart());
@@ -468,6 +513,8 @@ export class Hub {
   };
 
   /* ---------- Limit ---------- */
+  /** Ağır cədvəl sorğuları 10 saniyə yaddaşdan verilir */
+  private tables = new Map<string, { at: number; rows: P.LeaderRow[] }>();
   private hits = new Map<string, number[]>();
   private throttle(key: string, n: number, ms: number) {
     const now = Date.now(), l = (this.hits.get(key) ?? []).filter((t) => now - t < ms);
@@ -508,6 +555,13 @@ export class Hub {
     if (!w.uids.length) this.waiting.delete(w.id); else { if (w.host === uid) w.host = w.uids[0]; this.pushWait(w); }
   }
 
+  private noRematch(id: string, who: string | null) {
+    const a = this.after.get(id); if (!a) return;
+    clearTimeout(a.timer); this.after.delete(id);
+    const off = who ? this.db.user(who)?.name ?? 'Rəqib' : 'Vaxt bitdi';
+    for (const x of a.uids) if (x !== who) this.push(x, { t: 'rematch', id, want: [], need: 0, off });
+  }
+
   /* ---------- Canlı masa ---------- */
   private seat(uid: string) {
     const l = this.liveOf(uid), s = l?.table.seatOf(uid) ?? -1;
@@ -543,7 +597,7 @@ export class Hub {
       rng,
       send: (seat, evs, snap) => { const u = seats[seat].uid; if (u) this.push(u, { t: 'table', evs, snap }); },
       end: (t) => { try { this.ended(t); } catch (e) { console.error('Oyunun yekunu yazılmadı', e); } },
-    }, { ...this.o.table, ...opts, ranked: teams.size > 1 });
+    }, { ...this.o.table, ...opts, ranked: teams.size > 1 && (!!x.tour || !this.farmed(seats.flatMap((s) => (s.uid ? [s.uid] : [])))) });
     this.live.set(id, { table, private: x.private, tour: x.tour, voiceOn: seats.map(() => false), bots: seats.some((s) => s.bot), paid: x.paid });
     seats.forEach((s, i) => { if (s.uid) { this.where.set(s.uid, id); if (!this.clients.has(s.uid)) table.setConnected(i, false); } });
     return table;
@@ -600,6 +654,12 @@ export class Hub {
       const w = state.winner as 0 | 1, o = (1 - w) as 0 | 1;
       this.tourResult(l.tour, t.left[w] && !t.left[o] ? o : w);
     }
+    // Revanş yalnız heç kim masanı tərk etməyibsə və hamı bağlantıdadırsa
+    const again = !l.tour && t.left.every((x) => !x) && humans.length > 0 && t.seats.every((s) => !s.uid || this.clients.has(s.uid));
+    if (again) {
+      const uids = humans.map((i) => t.seats[i].uid!);
+      this.after.set(t.id, { rules, seats: t.seats, uids, want: new Set(), private: l.private, voice: t.opts.voice, timer: setTimeout(() => this.noRematch(t.id, null), this.o.rematchMs ?? 90e3) });
+    }
     for (const i of humans) {
       const uid = t.seats[i].uid!;
       if (this.where.get(uid) === t.id) this.where.delete(uid);
@@ -608,7 +668,7 @@ export class Hub {
       for (const a of fresh) this.db.run('INSERT OR IGNORE INTO achievements VALUES(?,?,?)', uid, a.key, now);
       if (t.left[i]) continue;
       t.sync(i);
-      this.push(uid, { t: 'over', id: t.id, reward: { xp: t.won(i) ? 50 : 20, silver: l.paid.includes(uid) ? P.REFUND : 0, delta: deltas.get(i) ?? 0, achievements: fresh.map((a) => a.title) } });
+      this.push(uid, { t: 'over', id: t.id, reward: { xp: t.won(i) ? 50 : 20, silver: l.paid.includes(uid) ? P.REFUND : 0, delta: deltas.get(i) ?? 0, achievements: fresh.map((a) => a.title) }, rematch: again ? humans.length : 0 });
       this.pushMe(uid);
     }
   }
@@ -641,6 +701,7 @@ export class Hub {
       }
       for (const [id, d] of plan) this.db.run('UPDATE users SET league=league+? WHERE id=?', d, id);
     });
+    this.db.run('DELETE FROM sessions WHERE seen<?', now - 180 * DAY);
     this.db.meta('week', String(cur));
   }
 
@@ -716,6 +777,16 @@ export class Hub {
     }
     this.pushTour(t);
   }
+
+  /** Elan: onlayn olanlara dərhal, qalanlarına giriş edəndə çatır */
+  announce(text: unknown, hours: unknown) {
+    const t = str(text, 160, 'Elan'), h = int(hours, 1, 24 * 14, 'Müddət'), now = Date.now();
+    this.db.run('UPDATE news SET until=? WHERE until>?', now, now);
+    this.db.run('INSERT INTO news(text,at,until) VALUES(?,?,?)', t, now, now + h * 3600e3);
+    for (const c of this.clients.values()) c.send({ t: 'news', news: this.db.news() });
+    return this.clients.size;
+  }
+  endNews() { const now = Date.now(); this.db.run('UPDATE news SET until=? WHERE until>?', now, now); for (const c of this.clients.values()) c.send({ t: 'news', news: null }); }
 
   stats() {
     return { online: this.clients.size, tables: this.live.size, waiting: this.waiting.size, tours: [...this.tours.values()].filter((t) => t.status === 'live').length };

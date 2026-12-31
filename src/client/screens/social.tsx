@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AD_BELOW, AD_SECONDS, AD_SILVER, AVATARS, GOLD_PACKS, LEAGUES, SILVER_PACKS, type Me, type Msg, type PublicUser, type TourView } from '../../shared/proto.ts';
 import type { Game } from '../../shared/engine.ts';
-import { api, go, loadUnread, run, set, setGame, signedOut, toast, useStore } from '../store.ts';
+import { api, go, loadUnread, run, set, setGame, signedOut, startLesson, toast, useStore } from '../store.ts';
+import { nth } from '../../shared/az.ts';
+import { gfx, setGfx } from '../quality.ts';
 import { prefs, setPref } from '../sound.ts';
 import { Avatar, Btn, Confirm, Empty, GAME, Gold, Icon, Loading, MODE, num, Page, Seg, share, Sheet, signed, Silver, Toggle, useLoad, useSprites } from '../ui.tsx';
 import { Purse, ServerSheet } from './home.tsx';
@@ -47,7 +49,7 @@ export function User({ id }: { id: string }) {
 }
 function Card({ u }: { u: PublicUser | Me }) {
   const lvl = Math.floor(u.xp / 200) + 1;
-  return <div className="pcard"><Avatar i={u.avatar} s={84} /><h2>{u.name}</h2><p>{LEAGUES[u.league]} liqası, {lvl}-ci səviyyə{u.cups > 0 && `, ${u.cups} kubok`}</p><i className="xp"><i style={{ width: `${(u.xp % 200) / 2}%` }} /></i>
+  return <div className="pcard"><Avatar i={u.avatar} s={84} /><h2>{u.name}</h2><p>{LEAGUES[u.league]} liqası, {nth(lvl)} səviyyə{u.cups > 0 && `, ${u.cups} kubok`}</p><i className="xp"><i style={{ width: `${(u.xp % 200) / 2}%` }} /></i>
     <table><thead><tr><th /><th>Reytinq</th><th>Oyun</th><th>Qələbə</th><th>Dominant</th></tr></thead><tbody>{(['telefon', 'd101'] as Game[]).map((g) => <tr key={g}><th>{g === 'telefon' ? '365' : '101'}</th><td><b>{u.ratings[g].rating}</b></td><td>{u.ratings[g].games}</td><td>{u.ratings[g].wins}</td><td>{u.ratings[g].dominants}</td></tr>)}</tbody></table></div>;
 }
 export function Profile() {
@@ -62,6 +64,7 @@ export function Settings() {
   const me = useStore((s) => s.me), [, re] = useState(0), [ask, setAsk] = useState<'del' | 'out' | 'srv' | null>(null);
   const t = (k: keyof typeof prefs, a: string, b?: string) => <Toggle v={prefs[k]} set={(v) => { setPref(k, v); re((x) => x + 1); }} title={a} text={b} />;
   return <Page title="Ayarlar"><div className="list">{t('sound', 'Səs', 'Daş şaqqıltısı və simlər')}{t('haptic', 'Titrəyiş')}{t('autoDraw', 'Avtomatik çəkim', 'Uyğun daş olmayanda bazardan özü çəkir')}</div>
+    <div className="gfx"><h2>Qrafika</h2><Seg v={gfx.mode} set={(m) => { setGfx(m); re((x) => x + 1); }} o={[['auto', 'Avtomatik'], ['high', 'Tam'], ['light', 'Yüngül']]} label="Qrafika" /><p className="hint">{gfx.mode === 'auto' ? `Telefonun sürəti oyun zamanı ölçülür. İndi: ${['yüngül', 'orta', 'tam'][gfx.auto]}.` : gfx.mode === 'high' ? 'Ən yüksək keyfiyyət. Köhnə telefonu qızdıra bilər.' : 'Kölgəsiz və daha az pikselli. Batareyaya qənaət edir.'}</p></div>
     <div className="list"><button type="button" className="item" onClick={() => setAsk('srv')}><Icon n="gear" /><span>Server ünvanı</span></button>{me && <button type="button" className="item" onClick={() => setAsk('out')}><Icon n="exit" /><span>Hesabdan çıx</span></button>}{me && <button type="button" className="item danger" onClick={() => setAsk('del')}><Icon n="close" /><span>Hesabı sil</span></button>}</div>
     {ask === 'srv' && <ServerSheet close={() => setAsk(null)} />}
     {ask === 'out' && <Confirm title="Hesabdan çıxırsınız?" text={me?.guest ? 'Bu qonaq hesabıdır. Çıxandan sonra ona qayıtmaq olmayacaq.' : 'Yenidən girəndə hər şey yerində olacaq.'} yes="Çıx" onYes={async () => { await run(api('logout', {})); signedOut(); }} close={() => setAsk(null)} />}
@@ -136,5 +139,5 @@ export function Rules() {
     ['Xal', ['Uclardan xal yazılmır. Əli bitirən rəqiblərin əlində qalan xalı olduğu kimi alır.', 'Əldə tək 0-0 qalıbsa, 10 xal sayılır.', '13 qaydası: hesab 13 xalda açılır. Kiçik qazanclar yığılır, rəqib xal alanda yanır.', 'Bağlı əldə xallar bərabərdirsə, xal banka düşür və hesabı açıq olan növbəti qalibə yazılır.']],
     ['Oyunun sonu', ['101-ə birinci çatan qalibdir.', 'Uduzan 0-da qalıbsa, bu Dominant qələbədir.']],
   ];
-  return <Page title="Qaydalar"><GameSeg />{g === 'telefon' && <div className="example"><div><T t={27} /><T t={21} r={90} /></div><p>12 + 3 = <b>15 xal</b></p></div>}{A.map(([h, l]) => <section className="rule" key={h}><h2>{h}</h2><ul>{l.map((x) => <li key={x}>{x}</li>)}</ul></section>)}</Page>;
+  return <Page title="Qaydalar"><Btn kind="teal" cls="wide" onClick={() => startLesson()}><Icon n="play" s={20} />Masada öyrən</Btn><GameSeg />{g === 'telefon' && <div className="example"><div><T t={27} /><T t={21} r={90} /></div><p>12 + 3 = <b>15 xal</b></p></div>}{A.map(([h, l]) => <section className="rule" key={h}><h2>{h}</h2><ul>{l.map((x) => <li key={x}>{x}</li>)}</ul></section>)}</Page>;
 }

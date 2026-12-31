@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { canDraw, endsSum, handPips, isDouble, legalMoves, moveScore, target, teamOf, TILES, type Play } from '../../shared/engine.ts';
-import { EMOJI, PHRASES } from '../../shared/proto.ts';
+import { DEFAULT_RULES } from '../../shared/engine.ts';
+import { ENTRY, EMOJI, PHRASES } from '../../shared/proto.ts';
 import type { Snap } from '../../shared/table.ts';
-import { hooks, lastLocal, set, startLocal, table, toggleVoice, useStore, type TableState } from '../store.ts';
+import { nth } from '../../shared/az.ts';
+import { hooks, lastLocal, set, startLesson, startLocal, table, toggleVoice, useStore, type TableState } from '../store.ts';
 import { buzz, clack, prefs, sfx } from '../sound.ts';
 import { TableScene, type Choice } from '../three/scene.ts';
 import { Avatar, Btn, Confirm, GAME, Icon, Sheet, signed, useSprites } from '../ui.tsx';
@@ -16,8 +18,10 @@ export function TableScreen({ t }: { t: TableState }) {
   const sprites = useSprites();
   const canvas = useRef<HTMLCanvasElement>(null), scene = useRef<TableScene | null>(null), root = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<number | null>(null);
-  const [drag, setDrag] = useState<{ tile: number; x: number; y: number } | null>(null);
-  const [pop, setPop] = useState<{ id: number; x: number; y: number; n: number } | null>(null);
+  const [drag, setDrag] = useState<{ tile: number; x: number; y: number } | null>(null), lift = useRef<HTMLImageElement>(null);
+  const [shout, setShout] = useState<'fish' | 'ko' | null>(null);
+  const coach = t.coach;
+  const [pop, setPop] = useState<{ id: number; x: number; y: number; n: number; tx: number; ty: number } | null>(null);
   const [fly, setFly] = useState<{ id: number; seat: number; n: number } | null>(null);
   const [menu, setMenu] = useState<'say' | 'log' | 'leave' | null>(null);
   const [result, setResult] = useState(false);
@@ -67,7 +71,8 @@ export function TableScreen({ t }: { t: TableState }) {
     const first = seen.current < 0;
     seen.current = t.seq;
     setSel(null);
-    const sc = scene.current, play = t.evs.find((e) => e.t === 'play'), dealt = t.evs.some((e) => e.t === 'deal');
+    const sc = scene.current, play = t.evs.find((e) => e.t === 'play'), scored0 = !!play, dealt = t.evs.some((e) => e.t === 'deal');
+    if (sc && dealt && !scored0) sc.deal(snap.seats.map((_, i) => seatPoint((me + i) % n)));
     if (sc) {
       const scored = play?.t === 'play' ? play : null;
       sc.setBoard(snap.board, !first && scored ? seatPoint(scored.seat) : null, (i) => {
@@ -75,7 +80,12 @@ export function TableScreen({ t }: { t: TableState }) {
         clack(scored.score ? 1 : 0.75); buzz(scored.score >= 15 ? 'heavy' : 'medium');
         if (i === snap.board.order.length - 1 && scored.score) {
           const p = sc.slotAt(i); sfx.score(scored.score);
-          if (p) { const id = Date.now(); setPop({ id, ...p, n: scored.score }); setTimeout(() => setPop((x) => (x?.id === id ? null : x)), 1500); }
+          if (p) {
+            // Xal əvvəl daşın üstündə böyüyür, sonra öz sahibinin hesabına uçur
+            const id = Date.now(), r = root.current!.getBoundingClientRect(), mine = teamOf(snap.rules.mode, scored.seat) === teamOf(snap.rules.mode, me);
+            const q = (mine ? root.current!.querySelector('.pt.me') : root.current!.querySelector('.pt:not(.me)') ?? root.current!.querySelector(`[data-seat="${scored.seat}"] .own`))?.getBoundingClientRect();
+            setPop({ id, ...p, n: scored.score, tx: q ? q.left - r.left + q.width / 2 - p.x : 0, ty: q ? q.top - r.top + q.height / 2 - p.y : -90 }); setTimeout(() => setPop((x) => (x?.id === id ? null : x)), 1300);
+          }
           sc.celebrate(Object.values(snap.board.tips).filter((x, k, a) => x >= 0 && a.indexOf(x) === k));
         }
       });
@@ -86,14 +96,22 @@ export function TableScreen({ t }: { t: TableState }) {
     if (d?.t === 'draw') { clack(0.35); const id = Date.now(); setFly({ id, seat: d.seat, n: d.n }); setTimeout(() => setFly((x) => (x?.id === id ? null : x)), 700); }
     if (snap.phase !== 'play') {
       const w = snap.result?.team === teamOf(snap.rules.mode, me);
-      const h = setTimeout(() => { setResult(true); if (snap.phase === 'gameEnd') { if (snap.winner === teamOf(snap.rules.mode, me)) sfx.win(); else sfx.lose(); } else if (w) sfx.score(20); }, first ? 0 : 1300);
-      return () => clearTimeout(h);
+      const end = snap.phase === 'gameEnd', iWon = end && snap.winner === teamOf(snap.rules.mode, me), kind = snap.result?.kind;
+      if (first || !play) { const h = setTimeout(() => setResult(true), first ? 0 : 1300); return () => clearTimeout(h); }
+      // Səhnə: daş düşür → nokaut / balıq / qələbə → nəticə kartı
+      const big = kind === 'knockout' ? 'ko' : kind === 'blocked' || kind === 'tie' ? 'fish' : null, a = big ? 2300 : 700;
+      const hs = [
+        setTimeout(() => { if (big === 'ko') { sc?.knockout(); sfx.knockout(); buzz('heavy'); } else if (big === 'fish') { sc?.fish(); sfx.fish(); } setShout(big); }, 520),
+        setTimeout(() => { if (iWon) { sc?.win(); sfx.win(); buzz('heavy'); } else if (end) sfx.lose(); else if (w) { sc?.hop(); sfx.hand(); } }, a),
+        setTimeout(() => { setShout(null); setResult(true); }, a + (iWon ? 1500 : w ? 900 : 500)),
+      ];
+      return () => { hs.forEach(clearTimeout); setShout(null); };
     }
     if (snap.turn === me && play && !dealt) setTimeout(() => sfx.turn(), 380);
   }, [t.seq]);
   useEffect(() => { scene.current?.setChoices(snap.board.order.length ? choices : [], snap.rules.game); const c = canvas.current!; delete c.dataset.choices; if (!choices.length) return; const h = setTimeout(() => { c.dataset.choices = JSON.stringify(scene.current?.choicesAt() ?? []); }, 450); return () => clearTimeout(h); }, [choices, gen]);
   // Avtomatik çəkim ayarı
-  useEffect(() => { if (draw && !moves.length && prefs.autoDraw) { const h = setTimeout(() => table.act({ a: 'draw' }), 650); return () => clearTimeout(h); } }, [draw, moves, t.seq]);
+  useEffect(() => { if (draw && !moves.length && prefs.autoDraw && !coach) { const h = setTimeout(() => table.act({ a: 'draw' }), 650); return () => clearTimeout(h); } }, [draw, moves, t.seq]);
   useEffect(() => { hooks.leaveAsk = () => (snap.phase === 'gameEnd' ? table.close() : setMenu('leave')); return () => { hooks.leaveAsk = () => {}; }; }, [snap.phase]);
 
   const commit = (p: Play[], at?: { x: number; y: number }) => { dropAt.current = at ?? null; setSel(null); buzz(); table.act({ a: 'play', plays: p }); };
@@ -104,12 +122,15 @@ export function TableScreen({ t }: { t: TableState }) {
     setSel(sel === tile ? null : tile); sfx.tap();
   };
   /* Daşı sürükləmək */
-  const press = useRef<{ tile: number; x: number; y: number; on: boolean; el: HTMLElement } | null>(null);
+  const press = useRef<{ tile: number; x: number; y: number; on: boolean; el: HTMLElement; px?: number } | null>(null);
+  // Sürüklənən daş React-siz, birbaşa transform ilə gedir: barmaqdan geri qalmır
+  const lean = useRef(0);
+  const glide = (x: number, y: number, dx = 0) => { lean.current = lean.current * 0.8 + Math.max(-16, Math.min(16, dx * 1.6)) * 0.2; if (lift.current) lift.current.style.transform = `translate3d(${x}px,${y - 46}px,0) translate(-50%,-50%) scale(1.12) rotate(${lean.current}deg)`; };
   const down = (tile: number) => (e: React.PointerEvent<HTMLButtonElement>) => { if (live.has(tile)) { press.current = { tile, x: e.clientX, y: e.clientY, on: false, el: e.currentTarget }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ } } };
   const move = (e: React.PointerEvent) => {
     const p = press.current; if (!p) return;
     if (!p.on && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) { p.on = true; setSel(p.tile); }
-    if (p.on) { const r = root.current!.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; setDrag({ tile: p.tile, x, y }); scene.current?.hover(scene.current.pick(x, y - 46, 70)); }
+    if (p.on) { const r = root.current!.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; glide(x, y, e.clientX - (p.px ?? e.clientX)); p.px = e.clientX; if (drag?.tile !== p.tile) setDrag({ tile: p.tile, x, y }); scene.current?.hover(scene.current.pick(x, y - 46, 70)); }
   };
   const up = (e: React.PointerEvent) => {
     const p = press.current; press.current = null; if (!p) return;
@@ -127,26 +148,29 @@ export function TableScreen({ t }: { t: TableState }) {
   const myTeam = teamOf(snap.rules.mode, me);
   const word = t.local || online === 'online' ? status(snap, moves.length > 0, draw, sel, combo !== null) : 'Bağlantı bərpa olunur…';
   const cnt = snap.my.length, rows = cnt > 9 ? 2 : 1, per = Math.ceil(cnt / rows);
-  const sum = endsSum(snap.board);
+  const sum = endsSum(snap.board), dealing = t.evs.some((e) => e.t === 'deal') && !scene.current?.reduced;
 
   return <div className={'table' + (n > 2 ? ' many' : '')} ref={root}>
     <canvas ref={canvas} key={gen} onPointerDown={(e) => { const r = root.current!.getBoundingClientRect(), k = scene.current?.pick(e.clientX - r.left, e.clientY - r.top); const c = choices.find((x) => x.key === k); if (c) commit(c.plays); else setSel(null); }} />
+    <div className="lamp" />
     {choices.length > 0 && <div className="sr">{choices.map((c) => <button type="button" key={c.key} onClick={() => commit(c.plays)}>{name(c.plays[0].tile)} daşını {ENDS[c.plays[0].end as string] ?? 'masaya'} qoy</button>)}</div>}
     {!glOk && <div className="nogl">Bu cihazda 3D qrafika açılmadı. Brauzeri yeniləyin və ya başqa cihazdan girin.</div>}
     <div className="top">
       <button type="button" className="round" aria-label="Masadan çıx" onClick={() => hooks.leaveAsk()}><Icon n="exit" s={20} /></button>
       <div className="score" aria-label="Hesab">
-        {snap.scores.length === 2 ? <><Score v={snap.scores[myTeam]} p={snap.pending[myTeam]} l={n > 2 ? 'Biz' : 'Siz'} me /><span className="goal"><b>{target(snap.rules)}</b><small>{snap.hand}-ci əl</small></span><Score v={snap.scores[1 - myTeam]} p={snap.pending[1 - myTeam]} l={n > 2 ? 'Onlar' : 'Rəqib'} /></>
-          : <><Score v={snap.scores[me]} p={snap.pending[me]} l="Siz" me /><span className="goal"><b>{target(snap.rules)}</b><small>{snap.hand}-ci əl</small></span></>}
+        {snap.scores.length === 2 ? <><Score v={snap.scores[myTeam]} p={snap.pending[myTeam]} l={n > 2 ? 'Biz' : 'Siz'} me /><span className="goal"><b>{target(snap.rules)}</b><small>{nth(snap.hand)} əl</small></span><Score v={snap.scores[1 - myTeam]} p={snap.pending[1 - myTeam]} l={n > 2 ? 'Onlar' : 'Rəqib'} /></>
+          : <><Score v={snap.scores[me]} p={snap.pending[me]} l="Siz" me /><span className="goal"><b>{target(snap.rules)}</b><small>{nth(snap.hand)} əl</small></span></>}
       </div>
       <button type="button" className="round" aria-label="Gedişlər" onClick={() => setMenu('log')}><Icon n="clock" s={20} /></button>
     </div>
     <div className="rivals">
       {others.map((s) => <Plate key={s} snap={snap} s={s} deadline={t.deadline} seq={t.seq} back={sprites?.[28]} voice={voiceOn[s]} score={snap.scores.length > 2 ? snap.scores[s] : null} bubble={bubbles.find((b) => b.seat === s)} />)}
     </div>
-    {pop && <div className="pop" key={pop.id} style={{ left: pop.x, top: pop.y }}>+{pop.n}</div>}
+    {pop && <div className="pop" key={pop.id} style={{ left: pop.x, top: pop.y, '--tx': `${pop.tx}px`, '--ty': `${pop.ty}px` } as CSSProperties}>+{pop.n}</div>}
+    {shout && <Shout k={shout} />}
     {fly && sprites && <div className={'fly ' + (fly.seat === me ? 'me' : 'them')} key={fly.id}><img src={sprites[28]} alt="" />{fly.n > 1 && <img src={sprites[28]} alt="" />}</div>}
     <div className="mine">
+      {coach && <div className={'coach' + (coach.wait ? ' wait' : '')} role="status"><p key={coach.text}>{coach.text}</p><span className="steps" aria-label={`${coach.i + 1} / ${coach.n}`}>{Array.from({ length: coach.n }, (_, i) => <i key={i} className={i < coach.i ? 'ok' : i === coach.i ? 'now' : ''} />)}</span></div>}
       <div className="tools">
         <button type="button" className={'bazar' + (draw ? ' hot' : '')} disabled={!draw} style={snap.rules.mode === '4' || snap.rules.mode === '2x2' ? { visibility: 'hidden' } : undefined} onClick={() => { buzz(); table.act({ a: 'draw' }); }} aria-label={`Bazardan çək, ${snap.bazar} daş qalıb`}>
           <span className="pile">{sprites && [0, 1, 2].slice(0, Math.min(3, snap.bazar)).map((i) => <img key={i} src={sprites[28]} alt="" />)}</span><span>{snap.bazar ? <>Bazar <b>{snap.bazar}</b></> : 'Bazar boş'}</span>
@@ -167,17 +191,17 @@ export function TableScreen({ t }: { t: TableState }) {
       <div className="hand" style={{ '--n': per } as CSSProperties}>
         {snap.my.map((x, i) => {
           const ok = live.has(x), dim = myTurn && !ok && snap.rules.hints;
-          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 45}ms` }}
+          return <button type="button" key={`${snap.hand}-${x}`} className={`dom${ok && snap.rules.hints ? ' ok' : ''}${dim ? ' dim' : ''}${sel === x ? ' sel' : ''}${drag?.tile === x ? ' gone' : ''}${coach?.tile === x ? ' tip' : ''}`} style={{ animationDelay: `${(dealing ? 950 : 0) + Math.min(i, 9) * 55}ms` }}
             aria-label={`${name(x)}${ok ? ', oynamaq olar' : ''}`} aria-disabled={!ok} onPointerDown={down(x)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={(e) => { if (!dragged.current) tap(x, e.currentTarget); }}>
             {sprites ? <img src={sprites[x]} alt="" draggable={false} /> : <span className="ph" />}</button>;
         })}
       </div>
     </div>
-    {drag && sprites && <img className="lift" src={sprites[drag.tile]} style={{ left: drag.x, top: drag.y - 46 }} alt="" />}
+    {drag && sprites && <img className="lift" ref={lift} src={sprites[drag.tile]} style={{ transform: `translate3d(${drag.x}px,${drag.y - 46}px,0) translate(-50%,-50%) scale(1.12)` }} alt="" />}
     {menu === 'say' && <Sheet close={() => setMenu(null)} title="Masaya de"><div className="emo">{EMOJI.map((e, i) => <button type="button" key={e} onClick={() => { table.say({ emoji: i }); setMenu(null); }}>{e}</button>)}</div><div className="phr">{PHRASES.map((p, i) => <button type="button" key={p} onClick={() => { table.say({ phrase: i }); setMenu(null); }}>{p}</button>)}</div></Sheet>}
     {menu === 'log' && <Sheet close={() => setMenu(null)} title="Gedişlər"><ol className="log">{t.log.slice().reverse().map(({ hand, ev }, i) => { const x = line(snap, ev); return x && <li key={t.log.length - i}><small>{hand}</small><span>{x[0]}</span>{x[1] && <b>{x[1]}</b>}</li>; })}</ol></Sheet>}
-    {menu === 'leave' && <Confirm title="Masadan çıxırsınız?" text={t.local ? 'Botla oyun dayanacaq.' : 'Yerinizə bot oynayacaq, 250 gümüş geri qaytarılmayacaq və reytinqiniz azala bilər.'} yes="Çıx" onYes={() => void table.leave()} close={() => setMenu(null)} />}
-    {result && snap.phase !== 'play' && sprites && <Result t={t} sprites={sprites} />}
+    {menu === 'leave' && <Confirm title="Masadan çıxırsınız?" text={coach ? 'Dərsi sonra Qaydalar bölməsindən yenidən aça bilərsiniz.' : t.local ? 'Botla oyun dayanacaq.' : 'Yerinizə bot oynayacaq, 250 gümüş geri qaytarılmayacaq və reytinqiniz azala bilər.'} yes="Çıx" onYes={() => void table.leave()} close={() => setMenu(null)} />}
+    {result && snap.phase !== 'play' && sprites && (coach ? <Lesson /> : <Result t={t} sprites={sprites} />)}
   </div>;
 }
 
@@ -189,7 +213,30 @@ function status(s: Snap, can: boolean, draw: boolean, sel: number | null, combo:
   if (can) return combo ? 'Növbə sizdədir, qoşalarınız birlikdə gedir' : 'Növbə sizdədir';
   return draw ? 'Uyğun daş yoxdur, bazardan çəkin' : 'Gedişiniz yoxdur, pas';
 }
-function Score({ v, p, l, me }: { v: number; p: number; l: string; me?: boolean }) { return <span className={'pt' + (me ? ' me' : '')}><small>{l}</small><b key={v}>{v}</b>{p > 0 && <em>{p}/13</em>}</span>; }
+/** Rəqəm yeni hesaba sayılaraq çatır. Uçan xal çatana qədər gözləyir. */
+function useCount(v: number) {
+  const [x, setX] = useState(v), cur = useRef(v);
+  useEffect(() => {
+    const from = cur.current; if (from === v) return;
+    if (v < from || matchMedia('(prefers-reduced-motion: reduce)').matches) { cur.current = v; setX(v); return; }
+    let raf = 0; const t0 = performance.now() + 1150;
+    const f = (now: number) => { const k = Math.min(1, Math.max(0, (now - t0) / 420)); cur.current = Math.round(from + (v - from) * k); setX(cur.current); if (k < 1) raf = requestAnimationFrame(f); };
+    raf = requestAnimationFrame(f);
+    return () => { cancelAnimationFrame(raf); };
+  }, [v]);
+  return x;
+}
+function Shout({ k }: { k: 'fish' | 'ko' }) {
+  return <div className={'shout ' + k} role="status"><strong>{k === 'fish' ? 'Balıq!' : 'Nokaut!'}</strong><span>{k === 'fish' ? 'Heç kimin gedişi qalmadı' : 'Bir gedişdə düz 35 xal'}</span>
+    {k === 'fish' && <svg viewBox="0 0 120 60" aria-hidden="true"><path className="tail" d="M34 30 6 10q9 20 0 40z" /><path d="M28 30C44 6 84 4 112 30 84 56 44 54 28 30z" /><circle cx="93" cy="25" r="4" /><path className="scale" d="M52 18q8 12 0 24M64 14q10 16 0 32M76 13q10 17 0 34" /></svg>}</div>;
+}
+function Lesson() {
+  return <div className="result won" role="dialog" aria-label="Dərs bitdi"><div className="card"><h2>Artıq oynaya bilirsiniz</h2>
+    <ul className="know"><li><b>365 xal</b> yığan oyunu qazanır.</li><li><b>Balıq:</b> heç kimin gedişi qalmasa, əlində ən az xalı olan tərəf alır.</li><li><b>Nokaut:</b> bir gedişdə düz 35 xal oyunu dərhal bitirir.</li></ul>
+    <Btn kind="tile" cls="wide" onClick={() => { table.close(); startLocal({ ...DEFAULT_RULES, game: 'telefon', mode: '2' }, 'easy'); }}>Asan botla ilk oyun</Btn>
+    <div className="row2"><Btn onClick={() => table.close()}>Ana səhifə</Btn><Btn onClick={() => { table.close(); startLesson(); }}>Dərsi təkrarla</Btn></div></div></div>;
+}
+function Score({ v: real, p, l, me }: { v: number; p: number; l: string; me?: boolean }) { const v = useCount(real); return <span className={'pt' + (me ? ' me' : '')} data-score={real}><small>{l}</small><b key={real}>{v}</b>{p > 0 && <em>{p}/13</em>}</span>; }
 function Bub({ b }: { b: { phrase?: number; emoji?: number } }) { return <span className={'bub' + (b.emoji !== undefined ? ' big' : '')}>{b.emoji !== undefined ? EMOJI[b.emoji] : PHRASES[b.phrase!]}</span>; }
 
 function Plate({ snap, s, deadline, seq, back, voice, score, bubble }: { snap: Snap; s: number; deadline: number; seq: number; back?: string; voice?: boolean; score: number | null; bubble?: { id: number; phrase?: number; emoji?: number } }) {
@@ -215,7 +262,8 @@ function line(s: Snap, e: TableState['log'][number]['ev']): [string, string?] | 
 
 function Result({ t, sprites }: { t: TableState; sprites: string[] }) {
   const { snap } = t, r = snap.result!, my = teamOf(snap.rules.mode, snap.me), end = snap.phase === 'gameEnd';
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(false), silver = useStore((s) => s.me?.silver ?? 0), uid = useStore((s) => s.me?.id), g = t.again;
+  const asked = !!g && g.want.includes(uid ?? ''), other = g?.want.find((x) => x !== uid), otherName = snap.seats.find((x) => x.uid === other)?.name;
   const won = end ? snap.winner === my : r.team === my;
   const nameT = (k: number) => (k === my ? (snap.rules.mode === '2x2' ? 'Siz və yoldaşınız' : 'Siz') : snap.seats.filter((_, i) => teamOf(snap.rules.mode, i) === k).map((x) => x.name).join(' və '));
   const title = end ? (won ? (snap.dominantWin ? 'Dominant qələbə!' : 'Qələbə sizindir') : `${nameT(snap.winner)} qazandı`) : r.kind === 'tie' ? 'Heç-heçə' : r.team === my ? 'Əl sizindir' : `Əl: ${nameT(r.team)}`;
@@ -225,9 +273,11 @@ function Result({ t, sprites }: { t: TableState; sprites: string[] }) {
     <h2>{title}</h2><p>{why}</p>
     <div className="hands">{r.hands.map((h, i) => <div key={i}><span><Avatar i={snap.seats[i].avatar} s={26} />{i === snap.me ? 'Siz' : snap.seats[i].name}</span><span className="left">{h.length ? <>{h.map((x) => <img key={x} src={sprites[x]} alt={name(x)} />)}<b>{handPips(h) || (h.length === 1 && isDouble(h[0]) && snap.rules.game === 'd101' ? 10 : 0)}</b></> : <em>daş qalmadı</em>}</span></div>)}</div>
     <div className="final">{snap.scores.map((v, k) => <div key={k} className={k === my ? 'me' : ''}><small>{nameT(k)}</small><b>{v}</b><i style={{ width: `${Math.min(100, (v / target(snap.rules)) * 100)}%` }} /></div>)}</div>
-    {end && t.reward && <ul className="reward"><li>+{t.reward.xp} XP</li>{t.reward.silver > 0 && <li>+{t.reward.silver} gümüş</li>}{snap.ranked && <li>{signed(t.reward.delta)} reytinq</li>}{t.reward.achievements.map((a) => <li key={a} className="ach">Nailiyyət: {a}</li>)}</ul>}
-    {end ? <div className="row2"><Btn onClick={() => table.close()}>{snap.tournament ? 'Turnirə qayıt' : 'Ana səhifə'}</Btn>{t.local ? <Btn kind="tile" onClick={() => { const l = lastLocal!; table.close(); startLocal(l.rules, l.level); }}>Yenə oyna</Btn> : !snap.tournament && <Btn kind="tile" onClick={() => { table.close(); set({ stack: [{ n: 'home' }, { n: 'create' }] }); }}>Yeni masa</Btn>}</div>
+    {end && t.reward && <ul className="reward"><li>+{t.reward.xp} XP</li>{t.reward.silver > 0 && <li>+{t.reward.silver} gümüş</li>}{snap.ranked && <li>{signed(t.reward.delta)} reytinq</li>}{!snap.ranked && !snap.tournament && snap.seats.filter((x) => x.uid).length > 1 && snap.rules.mode !== '2x2' && <li>Reytinqsiz: bu rəqiblə günlük hədd dolub</li>}{t.reward.achievements.map((a) => <li key={a} className="ach">Nailiyyət: {a}</li>)}</ul>}
+    {end && g && !t.local && (g.off ? <p className="again">{g.off === 'Vaxt bitdi' ? 'Revanş vaxtı bitdi' : `${g.off} masadan qalxdı`}</p>
+      : <><Btn kind="tile" cls="wide" disabled={asked || silver < ENTRY} onClick={() => void table.rematch(true)}>{asked ? `Razılıq gözlənilir (${g.want.length}/${g.need})` : other ? 'Razıyam, bir də oynayaq' : 'Revanş'}</Btn><p className="again">{silver < ENTRY ? `Giriş ${ENTRY} gümüşdür, gümüşünüz çatmır` : other && !asked ? `${otherName} revanş istəyir` : `Eyni rəqiblər, eyni qaydalar. Giriş ${ENTRY} gümüş`}</p></>)}
+    {end ? <div className="row2"><Btn onClick={() => table.close()}>{snap.tournament ? 'Turnirə qayıt' : 'Ana səhifə'}</Btn>{t.local ? <Btn kind="tile" onClick={() => { const l = lastLocal!; table.close(); startLocal(l.rules, l.level); }}>Yenə oyna</Btn> : !snap.tournament && <Btn kind={g && !g.off ? 'ghost' : 'tile'} onClick={() => { table.close(); set({ stack: [{ n: 'home' }, { n: 'create' }] }); }}>Yeni masa</Btn>}</div>
       : <Btn kind="tile" cls="wide" disabled={ready} onClick={() => { setReady(true); table.ready(); }}>{ready ? 'Rəqib gözlənilir' : 'Növbəti əl'}</Btn>}
-    <small className="meta">{GAME[snap.rules.game]}, {snap.hand}-ci əl</small>
+    <small className="meta">{GAME[snap.rules.game]}, {nth(snap.hand)} əl</small>
   </div></div>;
 }

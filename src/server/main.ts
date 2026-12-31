@@ -5,7 +5,7 @@ import { networkInterfaces } from 'node:os';
 import { extname, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Config } from '../shared/proto.ts';
-import { Db, sha, type UserRow } from './db.ts';
+import { dayOf, Db, sha, type UserRow } from './db.ts';
 import { Err, Hub, IllegalMove, type Client, type HubOpts } from './hub.ts';
 
 const list = (v?: string) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -15,6 +15,22 @@ export interface ServerOpts { port: number; db: string; webDir?: string; adminPa
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive', '.txt': 'text/plain; charset=utf-8', '.ico': 'image/x-icon' };
 /** Capacitor tətbiqinin öz mənşələri */
 const APP_ORIGINS = ['https://localhost', 'http://localhost', 'capacitor://localhost'];
+
+/** Son 30 günün qeydiyyatı, aktivliyi, oyunları və həftəlik qrupların geri qayıtması */
+export function growth(db: Db, today = dayOf()) {
+  const from = today - 29, at = from * 864e5 - 144e5;
+  const m = (sql: string, p: number) => new Map(db.all<{ d: number; n: number }>(sql, p).map((r) => [r.d, r.n]));
+  const reg = m('SELECT (created+14400000)/86400000 d,count(*) n FROM users WHERE created>=? GROUP BY d', at);
+  const act = m('SELECT day d,count(*) n FROM activity WHERE day>=? GROUP BY d', from);
+  const mat = m('SELECT (at+14400000)/86400000 d,count(*) n FROM matches WHERE at>=? GROUP BY d', at);
+  const days = Array.from({ length: 30 }, (_, i) => ({ d: from + i, users: reg.get(from + i) ?? 0, active: act.get(from + i) ?? 0, matches: mat.get(from + i) ?? 0 }));
+  // Qrup: eyni gün qeydiyyatdan keçənlər. Yalnız həmin günü artıq bitmiş qruplar sayılır
+  const keep = [1, 3, 7, 14].map((k) => {
+    const r = db.get<{ n: number; b: number }>('SELECT count(*) n,coalesce(sum(EXISTS(SELECT 1 FROM activity a WHERE a.uid=u.id AND a.day=(u.created+14400000)/86400000+?)),0) b FROM users u WHERE (u.created+14400000)/86400000 BETWEEN ? AND ?', k, today - 60, today - k - 1)!;
+    return { k, of: r.n, back: r.b };
+  });
+  return { days, keep };
+}
 
 export function startServer(o: ServerOpts) {
   const env = process.env;
@@ -26,9 +42,12 @@ export function startServer(o: ServerOpts) {
   const db = new Db(o.db);
   const hub = new Hub(db, { config, googleAud: [...list(env.GOOGLE_CLIENT_ID), ...list(env.GOOGLE_NATIVE_IDS)], appleAud: [...list(env.APPLE_CLIENT_ID), ...list(env.APPLE_NATIVE_IDS)], ...o.hub });
   const web = resolve(o.webDir ?? 'dist/web');
-  const ipOf = (r: IncomingMessage) => (o.trustProxy ? String(r.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() : '') || r.socket.remoteAddress || '?';
+  // Eyni kompüterdəki tunel (cloudflared) 127.0.0.1-dən gəlir: orada da başlığa inanmaq olar. Şəbəkədən birbaşa gələn başlığı saxtalaşdıra bilər, ona inanmırıq.
+  const loop = (a?: string) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  const ipOf = (r: IncomingMessage) => (o.trustProxy || loop(r.socket.remoteAddress) ? String(r.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim().slice(0, 45) : '') || r.socket.remoteAddress || '?';
 
   const headers = (res: ServerResponse, page: boolean) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -39,6 +58,7 @@ export function startServer(o: ServerOpts) {
   const file = (res: ServerResponse, path: string, req: IncomingMessage) => {
     const st = statSync(path), ext = extname(path);
     headers(res, ext === '.html');
+    if (String(req.headers['x-forwarded-proto'] ?? '') === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
     res.setHeader('Content-Length', st.size);
     res.setHeader('Cache-Control', path.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
@@ -48,6 +68,8 @@ export function startServer(o: ServerOpts) {
 
   /* ---------- Admin ---------- */
   const salt = randomBytes(16);
+  // Qısa parolla panel ümumiyyətlə açılmır
+  if (o.adminPassword && o.adminPassword.length < 10) { console.error('ADMIN_PASSWORD ən azı 10 simvol olmalıdır. Admin panel söndürüldü'); o.adminPassword = undefined; }
   const hash = o.adminPassword ? scryptSync(o.adminPassword, salt, 32) : null;
   const admins = new Map<string, number>();
   const tries = new Map<string, number[]>();
@@ -64,6 +86,10 @@ export function startServer(o: ServerOpts) {
     if (!hash) throw new Err('Admin panel söndürülüb: ADMIN_PASSWORD qurulmayıb');
     if (req.method === 'POST' && path === 'login') {
       const now = Date.now(), l = (tries.get(ip) ?? []).filter((t) => now - t < 900e3);
+      // Çox şəbəkədən gələn cəhdlər scrypt ilə serveri yormasın
+      const all = (tries.get('*') ?? []).filter((t) => now - t < 60e3);
+      if (all.length >= 30) throw new Err('Çox cəhd. Bir dəqiqə sonra yoxlayın');
+      all.push(now); tries.set('*', all);
       if (l.length >= 5) throw new Err('Çox cəhd. 15 dəqiqə sonra yoxlayın');
       l.push(now); tries.set(ip, l);
       const p = (await body(req)).password;
@@ -81,7 +107,7 @@ export function startServer(o: ServerOpts) {
       case 'stats': return {
         ...hub.stats(), users: n('SELECT count(*) n FROM users'), new24: n('SELECT count(*) n FROM users WHERE created>?', day), active24: n('SELECT count(*) n FROM users WHERE seen>?', day),
         matches: n('SELECT count(*) n FROM matches'), matches24: n('SELECT count(*) n FROM matches WHERE at>?', day), reports: n('SELECT count(*) n FROM reports WHERE done=0'),
-        days: db.all('SELECT (at+14400000)/86400000 d,count(*) n FROM matches WHERE at>? GROUP BY d ORDER BY d', Date.now() - 14 * 864e5),
+        ...growth(db),
       };
       case 'users': {
         const s = (q.get('q') ?? '').slice(0, 40);
@@ -91,10 +117,14 @@ export function startServer(o: ServerOpts) {
       case 'tables': return [...hub.live.values()].map((l) => ({ id: l.table.id, game: l.table.rules.game, mode: l.table.rules.mode, hand: l.table.state.hand, scores: l.table.state.scores, players: l.table.seats.map((s) => s.name), private: l.private, tour: !!l.tour }));
       case 'matches': return db.all('SELECT * FROM matches ORDER BY at DESC LIMIT 100');
       case 'ledger': return db.all('SELECT l.*,u.name FROM ledger l JOIN users u ON u.id=l.uid ORDER BY l.id DESC LIMIT 200');
+      case 'news': return db.all('SELECT * FROM news ORDER BY id DESC LIMIT 30');
       case 'audit': return db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 200');
     }
     if (req.method === 'POST') {
       const b = await body(req), id = String(b.id ?? '');
+      if (path === 'logout') { admins.delete(key); audit(ip, 'logout', null); return true; }
+      if (path === 'announce') { const n = hub.announce(b.text, b.hours); audit(ip, 'announce', null, String(b.text).slice(0, 160)); return { online: n }; }
+      if (path === 'announce-end') { hub.endNews(); audit(ip, 'announce-end', null); return true; }
       if (path === 'ban') {
         if (!db.user(id)) throw new Err('Oyunçu tapılmadı');
         db.run('UPDATE users SET banned=? WHERE id=?', b.on === true ? 1 : 0, id);
@@ -114,7 +144,7 @@ export function startServer(o: ServerOpts) {
 
   const http = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
-    if (url.pathname === '/health') { res.setHeader('Content-Type', 'application/json'); return void res.end(JSON.stringify({ ok: true, ...hub.stats() })); }
+    if (url.pathname === '/health') { res.setHeader('Content-Type', 'application/json'); return void res.end('{"ok":true}'); }
     if (url.pathname.startsWith('/admin/api/')) {
       headers(res, false); res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
       admin(req, url.pathname.slice(11), url.searchParams).then((r) => res.end(JSON.stringify(r)), (e) => {
@@ -205,5 +235,8 @@ if (process.argv[1] && /(main\.ts|server\.mjs)$/.test(process.argv[1])) {
     for (const a of Object.values(networkInterfaces()).flat()) if (a?.family === 'IPv4' && !a.internal) console.log(`  Eyni Wi-Fi-da:   http://${a.address}:${port}`);
     if (!env.ADMIN_PASSWORD) console.log('  Admin panel söndürülüb (ADMIN_PASSWORD qurulmayıb)');
   });
+  // Bir masadakı gözlənilməz səhv bütün oyunları dayandırmasın
+  process.on('uncaughtException', (e) => console.error('Gözlənilməz səhv', e));
+  process.on('unhandledRejection', (e) => console.error('Gözlənilməz səhv', e));
   for (const g of ['SIGINT', 'SIGTERM'] as const) process.on(g, () => { s.stop().then(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });
 }

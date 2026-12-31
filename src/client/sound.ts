@@ -43,12 +43,32 @@ function pluck(f: number, at: number, g = 0.35) {
   const s = c.createBufferSource(), a = c.createGain(); s.buffer = b; a.gain.value = g;
   s.connect(a); a.connect(out); s.start(c.currentTime + at);
 }
+/** Nağara zərbəsi: dəri membranın alçaq tonu və barmaq şaqqıltısı */
+function drum(at: number, low = true, g = 0.7) {
+  const c = ac(); if (!c) return;
+  const t = c.currentTime + at, o = c.createOscillator(), a = c.createGain();
+  o.frequency.setValueAtTime(low ? 150 : 310, t); o.frequency.exponentialRampToValueAtTime(low ? 58 : 210, t + 0.13);
+  a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(0.001, t + (low ? 0.34 : 0.13));
+  o.connect(a); a.connect(out); o.start(t); o.stop(t + 0.4);
+}
+/** Su damcısı: tezliyi qalxan qısa ton */
+function drop(at: number, f: number, g = 0.22) {
+  const c = ac(); if (!c) return;
+  const t = c.currentTime + at, o = c.createOscillator(), a = c.createGain();
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.3, t + 0.1);
+  a.gain.setValueAtTime(0.0001, t); a.gain.exponentialRampToValueAtTime(g, t + 0.015); a.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+  o.connect(a); a.connect(out); o.start(t); o.stop(t + 0.16);
+}
 // Şur ladına yaxın pillələr
 const SHUR = [293.7, 318, 349.2, 392, 440, 466.2, 523.3, 587.3];
 export const sfx = {
   score(n: number) { const k = Math.min(5, Math.max(2, Math.round(n / 5) + 1)); for (let i = 0; i < k; i++) pluck(SHUR[(i * 2) % 8] * (i > 3 ? 2 : 1), i * 0.065); },
   turn() { pluck(440, 0, 0.18); pluck(587.3, 0.09, 0.16); },
-  win() { [0, 2, 4, 7, 6, 7].forEach((i, k) => pluck(SHUR[i], k * 0.13, 0.4)); pluck(293.7, 0.8, 0.4); },
+  /** Yallı ritmi üstündə tar */
+  win() { [0, 2, 4, 7, 6, 7, 4, 7].forEach((i, k) => pluck(SHUR[i], k * 0.15, 0.4)); [0, 0.3, 0.45, 0.6, 0.9, 1.05, 1.2].forEach((t, i) => drum(t, i % 3 !== 1, i % 3 === 1 ? 0.35 : 0.6)); pluck(293.7, 1.2, 0.4); pluck(587.3, 1.2, 0.3); },
+  hand() { [2, 4, 7].forEach((i, k) => pluck(SHUR[i], k * 0.09, 0.32)); drum(0, true, 0.4); },
+  fish() { [420, 560, 380, 640, 500].forEach((f, k) => drop(k * 0.17 + (k % 2) * 0.05, f)); pluck(SHUR[3] / 2, 0.1, 0.3); pluck(SHUR[1] / 2, 0.55, 0.3); },
+  knockout() { drum(0, true, 1.1); drum(0.09, true, 0.8); clack(1.2); SHUR.forEach((f, k) => pluck(f, 0.16 + k * 0.045, 0.3)); drum(0.6, true, 0.9); pluck(587.3, 0.6, 0.45); },
   lose() { [5, 4, 2, 0].forEach((i, k) => pluck(SHUR[i] / 2, k * 0.17, 0.35)); },
   tap() { clack(0.25); },
   msg() { pluck(523.3, 0, 0.2); },

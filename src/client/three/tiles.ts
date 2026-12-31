@@ -57,6 +57,28 @@ export function tileMesh(tile: number): THREE.Group {
   return g;
 }
 
+/** Yüngül rejimdə lak qatı (clearcoat) söndürülür: şeyder təxminən iki dəfə ucuzlaşır */
+export function tileQuality(high: boolean) {
+  if (!bodyGeo) tileMesh(0);
+  for (const [m, c] of [[ivory, 0.45], [base, 0.35]] as [THREE.MeshPhysicalMaterial, number][]) { const v = high ? c : 0; if (m.clearcoat !== v) { m.clearcoat = v; m.needsUpdate = true; } }
+}
+
+let blobGeo: THREE.PlaneGeometry, blobMat: THREE.MeshBasicMaterial;
+/** Daşın xalçaya toxunduğu yerdə yumşaq tünd ləkə: daş havada qalmış kimi görünmür */
+export function contact(): THREE.Mesh {
+  if (!blobGeo) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 112;
+    const g = c.getContext('2d')!;
+    g.filter = 'blur(6px)'; g.fillStyle = '#000'; g.beginPath(); g.roundRect(14, 14, 36, 84, 6); g.fill();
+    // Köhnə Safari canvas filtrini tanımır: kənarı pilləli zəiflət
+    if (g.filter !== 'blur(6px)') { g.clearRect(0, 0, 64, 112); g.fillStyle = 'rgba(0,0,0,.13)'; for (let i = 0; i < 9; i++) { g.beginPath(); g.roundRect(4 + i * 1.6, 4 + i * 1.6, 56 - i * 3.2, 104 - i * 3.2, 12); g.fill(); } }
+    blobGeo = new THREE.PlaneGeometry(TW * 1.52, TH * 1.27);
+    blobMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, toneMapped: false });
+  }
+  const m = new THREE.Mesh(blobGeo, blobMat); m.position.z = 0.012; m.renderOrder = -1;
+  return m;
+}
+
 export function environment(r: THREE.WebGLRenderer): THREE.Texture {
   const p = new THREE.PMREMGenerator(r), t = p.fromScene(new RoomEnvironment(), 0.04).texture;
   p.dispose();

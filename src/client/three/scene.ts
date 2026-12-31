@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { applyPlays, TILES, type Board, type End, type Placed, type Play, type Game } from '../../shared/engine.ts';
 import { layoutBoard, type Slot } from '../../shared/layout.ts';
 import { carpetCanvas } from './carpet.ts';
-import { environment, makeRenderer, teaGlass, tileMesh } from './tiles.ts';
+import { contact, environment, makeRenderer, TD, teaGlass, tileMesh, tileQuality } from './tiles.ts';
+import { Meter, PIXELS, SHADOW, tier } from '../quality.ts';
 
 const ease = (t: number) => 1 - (1 - t) ** 3;
+const smooth = (t: number) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
 const VW = 12; // ekranın eni dünya vahidi ilə
-interface Tween { at: number; ms: number; f: (k: number) => void; done?: () => void }
+interface Tween { keep?: boolean; at: number; ms: number; f: (k: number) => void; done?: () => void }
 export interface Choice { key: string; plays: Play[]; end: End }
 
 /** Oyun masası: xalça, daşlar, işıq. Yalnız nəsə tərpənəndə çəkir ki, batareya getməsin. */
@@ -27,7 +29,12 @@ export class TableScene {
   private board: Board | null = null;
   private choices: Choice[] = [];
   private sun: THREE.DirectionalLight;
-  private tint = new Map<number, number>();
+  /** Lövhədən kənar daşlar: qarışdırma və paylama */
+  private loose = new THREE.Group();
+  private eye = new THREE.Vector3();
+  private meter = new Meter();
+  private stale = true; // kölgə xəritəsi yenilənməlidir
+  private painted = 0;
   reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private canvas: HTMLCanvasElement, private onLost: () => void = () => {}) {
@@ -37,14 +44,27 @@ export class TableScene {
     this.scene.add(new THREE.HemisphereLight('#ffe9cf', '#3a0a16', 0.55));
     const sun = this.sun = new THREE.DirectionalLight('#ffe2b8', 2.7);
     sun.position.set(-5, 7, 13); sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02; sun.shadow.radius = 5;
+    sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02; sun.shadow.radius = 5;
+    // Kölgə yalnız daş tərpənəndə yenidən çəkilir
+    this.r.shadowMap.autoUpdate = false;
     this.scene.add(sun, sun.target);
     this.carpet = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25 }));
     this.carpet.receiveShadow = true;
-    this.scene.add(this.carpet, this.group);
+    this.scene.add(this.carpet, this.group, this.loose);
     this.group.add(this.ghosts);
     canvas.addEventListener('webglcontextlost', this.lost);
+    this.applyTier();
     this.resize();
+  }
+  /** Telefonun gücünə uyğun piksel sıxlığı, kölgə və material */
+  applyTier() {
+    const t = tier(), sh = this.sun.shadow;
+    this.r.setPixelRatio(Math.min(devicePixelRatio, PIXELS[t]));
+    this.sun.castShadow = SHADOW[t] > 0;
+    if (SHADOW[t] && sh.mapSize.x !== SHADOW[t]) { sh.mapSize.set(SHADOW[t], SHADOW[t]); sh.map?.dispose(); sh.map = null; }
+    tileQuality(t === 2);
+    if (this.w > 1) this.r.setSize(this.w, this.h, false);
+    this.stale = true; this.kick();
   }
   private lost = (e: Event) => { e.preventDefault(); this.onLost(); };
 
@@ -54,17 +74,17 @@ export class TableScene {
     if (w === this.w && h === this.h) return;
     const land = w > h;
     this.w = w; this.h = h;
-    this.r.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.r.setPixelRatio(Math.min(devicePixelRatio, PIXELS[tier()]));
     this.r.setSize(w, h, false);
     const vw = land ? (VW * w) / h : VW, vh = (vw * h) / w;
     this.cam.aspect = w / h;
     const d = vh / 2 / Math.tan((this.cam.fov * Math.PI) / 360), tilt = 0.2;
-    this.cam.position.set(0, -Math.sin(tilt) * d, Math.cos(tilt) * d);
+    this.cam.position.set(0, -Math.sin(tilt) * d, Math.cos(tilt) * d); this.eye.copy(this.cam.position);
     this.cam.far = d * 2; this.cam.near = d * 0.3;
     this.cam.lookAt(0, 0, 0); this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
     const c = this.sun.shadow.camera, m = Math.max(vw, vh) * 0.62;
     c.left = -m; c.right = m; c.top = m; c.bottom = -m; c.near = 1; c.far = 40; c.updateProjectionMatrix();
-    this.sun.shadow.needsUpdate = true;
+    this.stale = true;
     // Xalça ekrana uyğun toxunur: haşiyə həmişə kənarda görünür
     const cw = vw * 1.0, ch = vh * 1.045, per = 176 / VW;
     const cols = Math.round(cw * per), rows = Math.round(ch * per);
@@ -76,9 +96,9 @@ export class TableScene {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.r.capabilities.getMaxAnisotropy();
     this.carpet.material.map = t; this.carpet.material.needsUpdate = true;
     this.refit(false);
-    this.kick();
+    this.stale = true; this.kick();
   }
-  setInsets(i: { top: number; bottom: number; side: number }) { this.insets = i; this.refit(true); this.kick(); }
+  setInsets(i: { top: number; bottom: number; side: number }) { this.insets = i; this.refit(true); this.stale = true; this.kick(); }
 
   private toPlane(px: number, py: number): THREE.Vector3 {
     const v = new THREE.Vector3((px / this.w) * 2 - 1, 1 - (py / this.h) * 2, 0.5).unproject(this.cam).sub(this.cam.position);
@@ -108,8 +128,8 @@ export class TableScene {
     };
     this.tweens = this.tweens.filter((t) => t.f !== this.fitF);
     if (!animate || this.reduced) return set(1);
-    this.fitF = (k) => set(ease(k));
-    this.tween(380, this.fitF);
+    this.fitF = (k) => set(smooth(k));
+    this.tween(460, this.fitF);
   }
   private fitF: (k: number) => void = () => {};
 
@@ -128,14 +148,15 @@ export class TableScene {
   setBoard(board: Board, from: { x: number; y: number } | null, onLand?: (i: number) => void) {
     const prev = this.board;
     const same = prev && board.order.length >= prev.order.length && prev.order.every((p, i) => p.tile === board.order[i].tile && p.end === board.order[i].end);
-    if (!same) { this.tiles.forEach((t) => this.group.remove(t)); this.tiles = []; this.tweens = []; this.tint.clear(); }
+    if (!same) { this.tiles.forEach((t) => this.group.remove(t)); this.tiles = []; this.tweens = this.tweens.filter((t) => t.keep); this.moving.clear(); }
     this.board = board;
     this.slots = layoutBoard(board).slots;
     const start = this.tiles.length;
     board.order.forEach((p, i) => {
       const s = this.slots[i];
       if (i < start) { if (!this.busy(i)) this.pose(this.tiles[i], s, p); return; }
-      const g = tileMesh(p.tile);
+      const g = tileMesh(p.tile), blob = contact();
+      g.add(blob);
       this.pose(g, s, p);
       this.tiles.push(g); this.group.add(g);
       if (from && !this.reduced) {
@@ -143,18 +164,20 @@ export class TableScene {
         const a = o.clone().sub(this.group.position).divideScalar(this.fit.s);
         const spin = (i % 2 ? 1 : -1) * 0.9;
         g.visible = false;
-        this.tween(330, (k) => {
+        let hit = false;
+        // Qövslə uçur, düz oturmazdan əvvəl bir kənarı ilə dəyir və yatır
+        this.tween(520, (k) => {
           g.visible = true;
-          const e = k < 0.78 ? (k / 0.78) : 1;
-          const q = e * e * (3 - 2 * e);
-          const z = k < 0.78 ? Math.sin(e * Math.PI) * 2.6 + (1 - e) * 0.4 : Math.sin(((k - 0.78) / 0.22) * Math.PI) * 0.07;
-          g.position.set(a.x + (to.x - a.x) * q, a.y + (to.y - a.y) * q, z);
-          g.rotation.set((1 - q) * -0.5, 0, rz + (1 - q) * spin);
-        }, (i - start) * 130, () => onLand?.(i), i);
+          const e = Math.min(1, k / 0.66), q = smooth(e), b = k > 0.66 ? (k - 0.66) / 0.34 : 0, rock = b ? Math.exp(-b * 4) * Math.cos(b * 9) * 0.1 : 0;
+          g.position.set(a.x + (to.x - a.x) * q, a.y + (to.y - a.y) * q, b ? Math.abs(rock) * 0.9 * (1 - b) : Math.sin(e ** 1.25 * Math.PI) * 2.9 + (1 - e) * 0.4);
+          g.rotation.set((1 - q) * -0.55 + rock * (1 - b), rock * 0.6 * (1 - b), rz + (1 - q) * spin);
+          blob.visible = e >= 1;
+          if (b && !hit) { hit = true; this.jolt(i); onLand?.(i); }
+        }, (i - start) * 150, () => { if (!hit) onLand?.(i); this.pose(g, this.slots[i] ?? s, p); blob.visible = true; }, i);
       } else onLand?.(i);
     });
     this.refit(!!from);
-    this.kick();
+    this.stale = true; this.kick();
   }
   private moving = new Set<number>();
   private busy(i: number) { return this.moving.has(i); }
@@ -191,22 +214,127 @@ export class TableScene {
   hover(key: string | null) { for (const g of this.ghosts.children) (g as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>).material.color.set(key && g.userData.key === key ? '#ffd58a' : '#ffffff'); this.kick(); }
   slotAt(i: number) { const s = this.slots[i]; return s ? this.toScreen(s.x, s.y) : null; }
 
+  /** Yeni daş düşəndə yanındakılar yüngülcə titrəyir */
+  private jolt(i: number) {
+    const s = this.slots[i]; if (!s) return;
+    this.slots.forEach((q, j) => {
+      const d = Math.hypot(q.x - s.x, q.y - s.y), g = this.tiles[j];
+      if (j === i || d > 4.2 || !g || this.busy(j)) return;
+      const p = 0.13 * (1 - d / 4.4);
+      this.tween(200, (k) => { g.position.z = Math.sin(k * Math.PI) * p; }, d * 14, () => { g.position.z = 0; });
+    });
+  }
+
+  /** Köhnə daşlar üzüaşağı çevrilir, iki əl kimi qarışdırılır və yerlərə paylanır */
+  deal(seats: { x: number; y: number }[]) {
+    this.loose.clear();
+    const old = this.tiles; this.tiles = []; this.board = null; this.tweens = this.tweens.filter((t) => t.keep); this.moving.clear();
+    if (this.reduced || !seats.length) { old.forEach((g) => this.group.remove(g)); return; }
+    const { top, bottom } = this.insets, c = this.toPlane(this.w / 2, (top + this.h - bottom) / 2), N = Math.max(old.length, tier() ? 18 : 12), s0 = this.fit.s;
+    const to = seats.map((p) => this.toPlane(p.x, p.y));
+    for (let i = 0; i < N; i++) {
+      const g = old[i] ?? tileMesh(i), was = !!old[i], rz = g.rotation.z, a = i * 2.4, R = 0.7 + Math.sqrt(i / N) * 2.7, inner = i % 2 ? 1 : -1;
+      const from = was ? g.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(c.x + Math.cos(a) * 9, c.y + Math.sin(a) * 9, 1);
+      if (was) for (const b of g.children.slice(2)) g.remove(b);
+      const under = contact(); under.rotation.y = Math.PI; under.position.z = TD - 0.012; g.add(under);
+      this.loose.add(g);
+      const aim = to[i % to.length], out = (i / N) * 0.16, turn = (i * 1.7) % 6.28;
+      this.tween(1500, (k) => {
+        const q = smooth(k / 0.27), w = smooth((k - 0.2) / 0.48), f = smooth((k - 0.7 - out) / 0.14);
+        const an = a + inner * w * 2.6, r = R * (1 + Math.sin(w * Math.PI * 2 + i) * 0.14), x = c.x + Math.cos(an) * r, y = c.y + Math.sin(an) * r * 0.82;
+        let px = from.x + (x - from.x) * q, py = from.y + (y - from.y) * q;
+        px += (aim.x - px) * f; py += (aim.y - py) * f;
+        const flip = was ? q : 1, s = (s0 + (0.82 - s0) * q) * (1 - f * 0.35);
+        g.position.set(px, py, flip * TD * s + Math.sin(q * Math.PI) * (was ? 1.3 : 0.4) + (i % 3) * 0.12 * w * (1 - f) + Math.sin(f * Math.PI) * 1.2);
+        g.scale.setScalar(s); g.rotation.set(0, flip * Math.PI, (was ? rz * (1 - q) : 0) + turn * q + inner * w * 2);
+      }, 0, () => { this.loose.remove(g); }, undefined, true);
+    }
+  }
+
+  /** Lövhədəki daşları növbə ilə tərpədir, sonda öz yerinə qoyur */
+  private each(ms: number, step: number, f: (g: THREE.Group, k: number, i: number, s: Slot) => void) {
+    this.tiles.forEach((g, i) => { const s = this.slots[i], p = this.board!.order[i]; if (!this.busy(i)) this.tween(ms, (k) => { this.pose(g, s, p); f(g, k, i, s); }, i * step, () => this.pose(g, s, p), i); });
+  }
+  /** Əl qazanıldı: daşlar növbə ilə tullanıb fırlanır */
+  hop() { if (!this.reduced) this.each(560, 34, (g, k) => { g.position.z = Math.sin(k * Math.PI) * 1.1; g.rotation.y = smooth(k) * Math.PI * 2; }); }
+  /** Balıq: zəncir suda üzən balıq kimi dalğalanır */
+  fish() {
+    if (this.reduced) return;
+    this.each(1900, 0, (g, k, i) => { const e = Math.sin(k * Math.PI), a = k * 15 - i * 0.62; g.position.z = (Math.sin(a) + 1) * 0.3 * e; g.position.y += Math.cos(a) * 0.16 * e; g.rotation.x = Math.cos(a) * 0.3 * e; });
+    this.ring('#58e2d6', 2, 1500);
+  }
+  /** 35 xal: zərbə dalğası daşları mərkəzdən itələyir, kamera silkələnir */
+  knockout() {
+    const o = this.slots[this.slots.length - 1]; if (this.reduced || !o) return;
+    this.each(900, 0, (g, k, _, s) => {
+      const dx = s.x - o.x, dy = s.y - o.y, d = Math.hypot(dx, dy) || 1, t = Math.max(0, k - d * 0.022), e = Math.exp(-t * 5) * Math.sin(Math.min(1, t * 1.6) * Math.PI);
+      if (t <= 0 || t * 1.6 >= 1) return;
+      g.position.x += (dx / d) * e * 0.8; g.position.y += (dy / d) * e * 0.8; g.position.z = e * 2.2; g.rotation.x += e * 0.9 * (dy / d); g.rotation.y += e * 0.9 * (dx / d);
+    });
+    this.ring('#ffb648', 1, 700); this.ring('#fff0c8', 1, 950);
+    this.shake(0.5);
+    this.seeds(tier() ? 70 : 30, false);
+  }
+  /** Oyun qazanıldı: nar dənələri və qızıl yağır */
+  win() { if (this.reduced) return; this.hop(); this.seeds(tier() === 2 ? 130 : tier() ? 80 : 40, true); }
+
+  private shake(p: number) { this.tween(520, (k) => { const e = (1 - k) ** 2 * p; this.cam.position.set(this.eye.x + Math.sin(k * 47) * e, this.eye.y + Math.cos(k * 39) * e, this.eye.z); }, 0, () => { this.cam.position.copy(this.eye); }, undefined, true); }
+  private ring(color: string, n: number, ms: number) {
+    const o = this.slots[this.slots.length - 1]; if (!o) return;
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: ringTex(), color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
+      m.position.set(o.x, o.y, 0.03); m.visible = false; this.group.add(m);
+      this.tween(ms, (k) => { m.visible = true; m.scale.setScalar(0.4 + ease(k) * 9); m.material.opacity = (1 - k) ** 1.4 * 0.8; }, i * 260, () => { this.group.remove(m); m.geometry.dispose(); m.material.dispose(); }, undefined, true);
+    }
+  }
+  /** Nar dənələri: yuxarıdan yağır, ya da son daşdan səpələnir. Yerə düşüb bir dəfə sıçrayır. */
+  private seeds(n: number, rain: boolean) {
+    const geo = new THREE.SphereGeometry(0.15, 10, 8); geo.scale(0.78, 1.2, 0.78);
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.16, envMapIntensity: 1.5 }), mesh = new THREE.InstancedMesh(geo, mat, n);
+    const c = [new THREE.Color('#e0123f'), new THREE.Color('#a80a2c'), new THREE.Color('#ffb648')], o = this.slots[this.slots.length - 1], at = o ? new THREE.Vector3(o.x, o.y, 0).applyMatrix4(this.group.matrixWorld) : new THREE.Vector3();
+    const tl = this.toPlane(0, 0), br = this.toPlane(this.w, this.h), R = Math.random;
+    const p = Array.from({ length: n }, (_, i) => {
+      mesh.setColorAt(i, c[i % 5 === 0 ? 2 : i % 2]);
+      const a = R() * 6.28, v = 1.5 + R() * 5;
+      return rain ? { x: tl.x + R() * (br.x - tl.x), y: br.y + R() * (tl.y - br.y), z: 9 + R() * 12, vx: R() - 0.5, vy: R() - 0.5, vz: 0, s: 0.7 + R() * 0.7, r: R() * 6 }
+        : { x: at.x, y: at.y, z: 0.4, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: 6 + R() * 7, s: 0.6 + R() * 0.7, r: R() * 6 };
+    });
+    mesh.castShadow = tier() === 2; mesh.frustumCulled = false; this.scene.add(mesh);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), sc = new THREE.Vector3(), G = 17, S = rain ? 3.4 : 2.2;
+    this.tween(S * 1000, (k) => {
+      const t = k * S, gone = 1 - smooth((k - 0.82) / 0.18);
+      p.forEach((x, i) => {
+        // Yerə dəymə anı, sonra yarı sürətlə bir sıçrayış
+        const h = (x.vz + Math.sqrt(x.vz ** 2 + 2 * G * x.z)) / G, u = (G * h - x.vz) * 0.32, h2 = (2 * u) / G, tt = Math.min(t, h + h2);
+        const z = t < h ? x.z + x.vz * t - (G * t * t) / 2 : t < h + h2 ? u * (t - h) - (G * (t - h) ** 2) / 2 : 0;
+        const sp = x.r + tt * 7; e.set(sp, sp * 0.7, x.r);
+        m.compose(pos.set(x.x + x.vx * tt, x.y + x.vy * tt, z + 0.1), q.setFromEuler(e), sc.setScalar(x.s * gone)); mesh.setMatrixAt(i, m);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }, 0, () => { this.scene.remove(mesh); mesh.dispose(); geo.dispose(); mat.dispose(); }, undefined, true);
+  }
+
   /** Xal yazanda uclardakı daşlar bir anlıq qalxır */
   celebrate(ends: number[]) {
     if (this.reduced) return;
     for (const i of ends) { const g = this.tiles[i]; if (g && !this.busy(i)) this.tween(420, (k) => { g.position.z = Math.sin(k * Math.PI) * 0.55; }, 0, () => { g.position.z = 0; }); }
   }
 
-  private tween(ms: number, f: (k: number) => void, delay = 0, done?: () => void, tile?: number) {
+  private tween(ms: number, f: (k: number) => void, delay = 0, done?: () => void, tile?: number, keep = false) {
     if (tile !== undefined) this.moving.add(tile);
-    this.tweens.push({ at: performance.now() + delay, ms, f, done: () => { if (tile !== undefined) this.moving.delete(tile); done?.(); } });
+    this.tweens.push({ keep, at: performance.now() + delay, ms, f, done: () => { if (tile !== undefined) this.moving.delete(tile); done?.(); } });
     this.kick();
   }
-  private kick() { if (!this.raf) this.raf = requestAnimationFrame(this.frame); }
+  private dead = false;
+  private kick() { if (!this.raf && !this.dead) this.raf = requestAnimationFrame(this.frame); }
   private frame = () => {
     this.raf = 0;
     const now = performance.now();
     const run = this.tweens;
+    // Yalnız yer işarəsi sayrışırsa saniyədə 30 kadr bəsdir
+    if (!run.length && !this.stale && this.ghosts.children.length && now - this.painted < 30) { this.meter.pause(); return this.kick(); }
+    this.painted = now;
+    if (run.length || this.stale) { this.r.shadowMap.needsUpdate = this.sun.castShadow; this.stale = false; }
     this.tweens = [];
     const keep: Tween[] = [];
     for (const t of run) {
@@ -219,17 +347,29 @@ export class TableScene {
     let pulse = false;
     for (const g of this.ghosts.children) { (g as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>).material.opacity = this.reduced ? 0.85 : 0.68 + Math.sin(now / 210) * 0.24; pulse = !this.reduced; }
     this.r.render(this.scene, this.cam);
+    if (!run.length) this.meter.pause(); else if (this.meter.tick(now)) this.applyTier();
     if (this.tweens.length || pulse) this.kick();
   };
   get hasChoices() { return this.choices.length > 0; }
   dispose() {
-    cancelAnimationFrame(this.raf); this.raf = -1;
+    cancelAnimationFrame(this.raf); this.dead = true;
     this.canvas.removeEventListener('webglcontextlost', this.lost);
     this.carpet.geometry.dispose(); this.carpet.material.map?.dispose(); this.carpet.material.dispose();
     this.r.dispose();
   }
 }
 
+let rt: THREE.CanvasTexture | undefined;
+/** Kənarları əriyən halqa */
+function ringTex() {
+  return (rt ??= (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d')!, q = g.createRadialGradient(128, 128, 60, 128, 128, 127);
+    q.addColorStop(0, '#fff0'); q.addColorStop(0.72, '#ffffff38'); q.addColorStop(0.9, '#fff'); q.addColorStop(0.95, '#ffffffb0'); q.addColorStop(1, '#fff0');
+    g.fillStyle = q; g.fillRect(0, 0, 256, 256);
+    return new THREE.CanvasTexture(c);
+  })());
+}
 const gt: Record<string, THREE.CanvasTexture> = {};
 function ghostTex(wide: boolean) {
   return (gt[String(wide)] ??= (() => {
@@ -248,7 +388,7 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
   s.background = new THREE.Color('#2c0a14'); s.environment = environment(r); s.environmentIntensity = 0.5;
   s.fog = new THREE.Fog('#2c0a14', 15, 27);
   const sun = new THREE.DirectionalLight('#ffd9a0', 3.6);
-  sun.position.set(-7, 4, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02; sun.shadow.radius = 5;
+  sun.position.set(-7, 4, 7); sun.castShadow = tier() > 0; sun.shadow.mapSize.setScalar(SHADOW[tier()] || 512); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02; sun.shadow.radius = 5;
   Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 30 });
   s.add(sun, new THREE.HemisphereLight('#ffe6c8', '#4a0d1c', 0.5));
   const t = new THREE.CanvasTexture(carpetCanvas(180, 240, 6)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = r.capabilities.getMaxAnisotropy();
@@ -276,7 +416,7 @@ export function renderHero(canvas: HTMLCanvasElement): () => void {
   };
   const size = () => {
     const b = canvas.parentElement!.getBoundingClientRect(); if (!b.width) return;
-    r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setSize(b.width, b.height, false);
+    r.setPixelRatio(Math.min(devicePixelRatio, PIXELS[tier()])); r.setSize(b.width, b.height, false);
     cam.aspect = b.width / b.height; cam.fov = Math.min(46, 30 * Math.max(1, 1.25 / cam.aspect)); cam.updateProjectionMatrix();
     cancelAnimationFrame(raf); draw();
   };

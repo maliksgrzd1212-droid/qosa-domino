@@ -31,7 +31,9 @@ export interface Achievement { key: string; title: string; text: string; goal: n
 export type Push =
   | { t: 'table'; evs: Ev[]; snap: Snap }
   | { t: 'wait'; room: WaitRoom | null; reason?: string }
-  | { t: 'over'; id: string; reward: { xp: number; silver: number; delta: number; achievements: string[] } }
+  | { t: 'over'; id: string; reward: { xp: number; silver: number; delta: number; achievements: string[] }; /** Revanş mümkündürsə neçə oyunçunun razılığı lazımdır */ rematch: number }
+  | { t: 'rematch'; id: string; want: string[]; need: number; off?: string }
+  | { t: 'news'; news: News | null }
   | { t: 'say'; seat: number; phrase?: number; emoji?: number }
   | { t: 'voice'; from: number; data: unknown }
   | { t: 'voiceState'; on: boolean[] }
@@ -43,11 +45,12 @@ export type Push =
   | { t: 'notice'; text: string }
   | { t: 'replaced' };
 
+export interface News { id: number; text: string; at: number }
 export interface Config { googleClientId: string | null; appleClientId: string | null; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; demoPurchases: boolean; version: string }
 
 /** Sorğu adı → [parametr, cavab] */
 export interface Api {
-  hello: [{ token?: string }, { me: Me | null; config: Config; table: boolean }];
+  hello: [{ token?: string }, { me: Me | null; config: Config; table: boolean; news: News | null }];
   guest: [{ name: string; avatar: number }, { token: string; me: Me }];
   oauth: [{ provider: 'google' | 'apple'; idToken: string; nonce: string; name?: string }, { token: string; me: Me }];
   nonce: [Record<string, never>, string];
@@ -63,6 +66,7 @@ export interface Api {
   act: [Action, true];
   ready: [Record<string, never>, true];
   sync: [Record<string, never>, boolean];
+  rematch: [{ id: string; ok: boolean }, true];
   leaveTable: [Record<string, never>, true];
   say: [{ phrase?: number; emoji?: number }, true];
   voice: [{ to: number; data: unknown }, true];

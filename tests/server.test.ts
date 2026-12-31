@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { startServer } from '../src/server/main.ts';
-import { weekStart } from '../src/server/hub.ts';
+import { growth, startServer } from '../src/server/main.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { dayOf, Db } from '../src/server/db.ts';
+import { Hub, PAIR_DAILY, weekStart } from '../src/server/hub.ts';
 import { legalMoves, canDraw, DEFAULT_RULES, type Rules } from '../src/shared/engine.ts';
 import type { Snap } from '../src/shared/table.ts';
 import type { Api, Me, Push } from '../src/shared/proto.ts';
@@ -226,5 +230,87 @@ describe('Təhlükəsizlik', () => {
     for (const p of ['stats', 'users?q=Qada', 'reports', 'tables', 'matches', 'ledger', 'audit']) expect((await fetch(url('/admin/api/' + p), { headers: h })).status).toBe(200);
     for (let i = 0; i < 5; i++) await login('səhv');
     expect((await (await login('cox-gizli-parol')).json() as { error: string }).error).toContain('Çox cəhd');
+  });
+});
+
+describe('Revanş, dəvət, elan', () => {
+  const play = async (a: Bot, b: Bot) => {
+    await a.call('create', { rules: { ...DEFAULT_RULES, game: 'd101', mode: '2' } as Rules, password: true });
+    const w = await a.until(() => a.push('wait')?.room); await b.call('join', { code: w.code });
+    return (await Promise.all([a, b].map((x) => x.until(() => x.push('over')))))[0];
+  };
+  it('hər iki tərəf razı olanda eyni rəqiblə yeni masa açılır və giriş bir dəfə tutulur', async () => {
+    const [a, b] = await Promise.all([new Bot().guest('Revan'), new Bot().guest('Şahin')]);
+    const o = await play(a, b); expect(o.rematch).toBe(2);
+    a.got = []; b.got = []; a.auto = b.auto = false;
+    await a.call('rematch', { id: o.id, ok: true });
+    const r = await b.until(() => b.push('rematch')); expect(r.want).toEqual([a.me.id]);
+    await expect(new Bot().guest('Yad').then((c) => c.call('rematch', { id: o.id, ok: true }))).rejects.toThrow('vaxtı bitib');
+    await b.call('rematch', { id: o.id, ok: true });
+    const t = await a.until(() => a.push('table'));
+    expect(t.snap.id).not.toBe(o.id); expect(t.snap.seats.map((x) => x.uid).sort()).toEqual([a.me.id, b.me.id].sort()); expect(t.snap.voice).toBe(true);
+    expect(s.db.user(a.me.id)!.silver).toBe(10000 - 500 + 250 - 500);
+    await expect(a.call('rematch', { id: o.id, ok: true })).rejects.toThrow('vaxtı bitib');
+  });
+  it('rəqib getsə revanş ləğv olunur, pul tutulmur', async () => {
+    const [a, b] = await Promise.all([new Bot().guest('Qalan'), new Bot().guest('Gedən')]);
+    const o = await play(a, b); a.got = [];
+    await a.call('rematch', { id: o.id, ok: true }); b.ws.close();
+    const r = await a.until(() => { const x = a.push('rematch'); return x?.off ? x : null; }); expect(r.off).toBe('Gedən');
+    expect(s.db.user(a.me.id)!.silver).toBe(9750);
+  });
+  it('eyni bağlantıda ikinci hesab açılanda birincisi onlayn qalmır', async () => {
+    const a = await new Bot().guest('Birinci'), first = a.me.id;
+    await a.call('guest', { name: 'İkinci', avatar: 0 });
+    expect(s.hub.clients.has(first)).toBe(false);
+  });
+  it('elan onlayn olana dərhal, sonra girənə giriş cavabında çatır; statistika hesablanır', async () => {
+    const a = await new Bot().guest('Dinləyən');
+    s.hub.announce('Bu axşam turnir var', 2);
+    expect((await a.until(() => a.push('news'))).news!.text).toBe('Bu axşam turnir var');
+    const h = await new Bot().open() as Api['hello'][1]; expect(h.news!.text).toBe('Bu axşam turnir var');
+    s.hub.endNews(); expect(s.db.news()).toBeNull();
+    expect(() => s.hub.announce('', 2)).toThrow(); expect(() => s.hub.announce('x', 9999)).toThrow();
+    const g = growth(s.db); expect(g.days).toHaveLength(30); expect(g.days[29].users).toBeGreaterThan(5); expect(g.days[29].active).toBeGreaterThan(5);
+    // Dünən qeydiyyatdan keçib bu gün qayıdan oyunçu
+    const day = dayOf(); s.db.run('UPDATE users SET created=created-2*86400000 WHERE id=?', a.me.id); s.db.run('INSERT OR IGNORE INTO activity VALUES(?,?)', a.me.id, day - 1);
+    expect(growth(s.db).keep[0]).toEqual({ k: 1, of: 1, back: 1 });
+  });
+});
+
+describe('Fırıldağa qarşı', () => {
+  it('eyni iki hesab arasında gündəlik həddən sonra oyun reytinqə sayılmır', async () => {
+    const [a, b] = await two();
+    const now = Date.now(), add = (n: number) => { for (let i = 0; i < n; i++) { const id = `f${now}${Math.random()}`; s.db.run('INSERT INTO matches VALUES(?,?,?,?,?,?,?,?,?)', id, 'telefon', '2', now, 1, 0, 0, '[]', '[]'); for (const x of [a, b]) s.db.run('INSERT INTO match_players VALUES(?,?,?,?,?,?,?,?)', id, x.me.id, 'telefon', 0, 1, 0, 1, now); } };
+    const ranked = async () => {
+      for (const x of [a, b]) x.got = [];
+      await a.call('create', { rules: rules({ game: 'd101' }), password: true });
+      await b.call('join', { code: (await a.until(() => a.push('wait')?.room)).code });
+      await Promise.all([a, b].map((x) => x.until(() => x.push('over'))));
+      return a.snap!.ranked;
+    };
+    add(PAIR_DAILY - 1); expect(await ranked()).toBe(true);
+    expect(await ranked()).toBe(false);
+  });
+  it('server qəfil dayananda giriş gümüşü bir dəfə qaytarılır', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qosa-t-')), db = new Db(join(dir, 'x.db')), u = db.createUser('Qalıq', 0);
+    db.pay(u.id, 'silver', -500, 'entry:itən'); db.pay(u.id, 'silver', -500, 'entry:bitən');
+    db.run('INSERT INTO matches VALUES(?,?,?,?,?,?,?,?,?)', 'bitən', 'telefon', '2', Date.now(), 1, 0, 0, '[]', '[]');
+    const cfg = s.hub['o'];
+    new Hub(db, cfg).stop(); expect(db.user(u.id)!.silver).toBe(9500);
+    new Hub(db, cfg).stop(); expect(db.user(u.id)!.silver).toBe(9500);
+    db.close(); rmSync(dir, { recursive: true });
+  });
+  it('gizli parolu çox hesabla təxmin etmək şəbəkə üzrə dayandırılır', async () => {
+    const x = startServer({ port: 0, db: ':memory:', trustProxy: false, msgRate: 3000 }), p = await x.ready;
+    const c = { uid: null as string | null, ip: '9.9.9.9', send() {}, close() {} };
+    let no = '';
+    for (let i = 0; i < 8 && !no.includes('tez-tez'); i++) { await x.hub.call(c, 'guest', { name: 'Yoxla' + i, avatar: 0 }); for (let k = 0; k < 9; k++) await x.hub.call(c, 'join', { code: 'AAAAA' }).catch((e: Error) => { no = e.message; }); }
+    expect(no).toContain('tez-tez'); expect(p).toBeGreaterThan(0); await x.stop();
+  });
+  it('qısa admin parolu paneli söndürür', async () => {
+    const x = startServer({ port: 0, db: ':memory:', adminPassword: '1234' }), p = await x.ready;
+    const r = await fetch(`http://127.0.0.1:${p}/admin/api/login`, { method: 'POST', body: '{"password":"1234"}' });
+    expect(r.status).toBe(400); expect((await r.json() as { error: string }).error).toContain('söndürülüb'); await x.stop();
   });
 });

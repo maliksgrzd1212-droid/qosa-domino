@@ -29,9 +29,13 @@ CREATE TABLE IF NOT EXISTS achievements(uid TEXT NOT NULL REFERENCES users(id) O
 CREATE TABLE IF NOT EXISTS counters(uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,key TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(uid,key));
 CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT,src TEXT NOT NULL,dst TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,reason TEXT NOT NULL,at INTEGER NOT NULL,done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT NOT NULL,target TEXT,detail TEXT,ip TEXT,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS activity(uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,day INTEGER NOT NULL,PRIMARY KEY(day,uid)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS news(id INTEGER PRIMARY KEY AUTOINCREMENT,text TEXT NOT NULL,at INTEGER NOT NULL,until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
 `;
 const CODE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/** Bakı vaxtı ilə günün nömrəsi */
+export const dayOf = (t = Date.now()) => Math.floor((t + 4 * 3600e3) / 864e5);
 export const newId = () => randomBytes(9).toString('base64url');
 export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 export const randCode = (n: number) => Array.from({ length: n }, () => CODE[randomInt(CODE.length)]).join('');
@@ -93,6 +97,9 @@ export class Db {
       return true;
     });
   }
+ /** Hər gün bir sətir: geri qayıdan oyunçular buradan hesablanır */
+  active(uid: string) { this.run('INSERT OR IGNORE INTO activity VALUES(?,?)', uid, dayOf()); }
+  news(now = Date.now()) { return this.get<{ id: number; text: string; at: number }>('SELECT id,text,at FROM news WHERE until>? ORDER BY id DESC LIMIT 1', now) ?? null; }
   bump(uid: string, key: string, n = 1) {
     this.run('INSERT INTO counters VALUES(?,?,?) ON CONFLICT(uid,key) DO UPDATE SET n=n+excluded.n', uid, key, n);
   }

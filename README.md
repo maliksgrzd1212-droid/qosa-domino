@@ -15,11 +15,18 @@ Lazım olan: kompüterdə [Node.js 22 və ya yeni](https://nodejs.org).
    ```
 
    Verdiyi `https://….trycloudflare.com` ünvanını hər iki telefonda açın. Eyni Wi-Fi-dasınızsa, tunel lazım deyil: serverin yazdığı `http://192.168…:3000` ünvanı kifayətdir (mikrofon yalnız https-də və APK-da açılır).
-3. Biriniz **Dostla masa → Masanı qur**, o biriniz **Dostla masa → Mənə parol göndərilib**.
+3. Biriniz **Dostla masa → Masanı qur**, **Dosta göndər** ilə linki atın. Dost linkə toxunub birbaşa masaya oturur (və ya **Mənə parol göndərilib** ilə parolu yazır).
 
 Android demo APK-sı repoda yoxdur, `./scripts/apk.sh` ilə yığılır: quraşdırın, girişdə **Server** düyməsinə həmin ünvanı yazın. iPhone-da Safari ilə açın, Paylaş → Ana ekrana əlavə et.
 
 Tunelin ünvanı hər dəfə dəyişir və kompüter sönəndə oyun dayanır. Daimi ünvan üçün aşağıdakı «Server».
+
+## Oyunda nə var
+
+- İlk dəfə girənə 9 gedişlik dərs, dəvət linki, oyundan sonra eyni rəqiblərlə revanş.
+- Balıq, 35 xal nokaut və qələbə üçün ayrı animasiya və səs.
+- Qrafika telefonun sürətinə özü uyğunlaşır (Ayarlar → Qrafika).
+- Eyni iki hesab arasında gündə 6-dan artıq oyun reytinqə sayılmır. Server qəfil dayansa, yarımçıq oyunun girişi geri qayıdır.
 
 ## Kod
 
@@ -38,7 +45,7 @@ npm ci && npm test && npm run build && npm start
 
 ## Server
 
-`.env.example`-ı `.env` kimi kopyalayın. `ADMIN_PASSWORD` verilməsə, `/admin` söndürülüdür. Docker: `docker build -t qosa . && docker run -p 3000:3000 -v qosa:/data --env-file .env qosa`. Render üçün `render.yaml` hazırdır; pulsuz planda disk olmadığından hesablar yenidən başlayanda silinir.
+`.env.example`-ı `.env` kimi kopyalayın. `ADMIN_PASSWORD` verilməsə və ya 10 simvoldan qısadırsa, `/admin` söndürülüdür. Paneldə 30 günlük qeydiyyat, aktivlik, oyun və geri qayıdış qrafikləri, bir də hamıya elan göndərmək var. Docker: `docker build -t qosa . && docker run -p 3000:3000 -v qosa:/data --env-file .env qosa`. Render üçün `render.yaml` hazırdır; pulsuz planda disk olmadığından hesablar yenidən başlayanda silinir.
 
 Mağazadan əvvəl mütləq: `DEMO_PURCHASES=0`, https, proxy arxasında `TRUST_PROXY=1`, TURN serveri (mobil internetdə səs üçün), gündəlik baza nüsxəsi.
 

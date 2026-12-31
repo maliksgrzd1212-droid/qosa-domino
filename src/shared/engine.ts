@@ -102,7 +102,7 @@ export type Ev =
 export type Rng = () => number;
 const ENDS: End[] = ['L', 'R', 'U', 'D'];
 
-const emptyBoard = (): Board => ({ order: [], tips: { L: -1, R: -1, U: -1, D: -1 }, phone: -1 });
+export const emptyBoard = (): Board => ({ order: [], tips: { L: -1, R: -1, U: -1, D: -1 }, phone: -1 });
 const cloneBoard = (b: Board): Board => ({ order: b.order.slice(), tips: { ...b.tips }, phone: b.phone });
 
 /* ---------- Lövhə ---------- */

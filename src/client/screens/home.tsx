@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_RULES, seatsOf, type Game, type Mode, type Rules } from '../../shared/engine.ts';
 import type { Level } from '../../shared/bot.ts';
 import { AVATARS, ENTRY, LEAGUES, REFUND, type FriendRow, type LobbyRow } from '../../shared/proto.ts';
-import { api, back, go, net, run, setGame, signedIn, startLocal, tab, toast, useStore } from '../store.ts';
+import { api, back, go, net, run, set, setGame, signedIn, startLesson, startLocal, tab, toast, useStore } from '../store.ts';
 import { LS, native, serverUrl, setServer } from '../net.ts';
 import { buzz } from '../sound.ts';
 import { renderHero } from '../three/scene.ts';
@@ -17,14 +17,15 @@ const MODES = Object.entries(MODE) as [Mode, string][];
 
 export function Login() {
   const [name, setName] = useState(LS.get('qosa.name') ?? ''), [av, setAv] = useState(() => Math.floor(Math.random() * AVATARS)), [busy, setBusy] = useState(false), [srv, setSrv] = useState(false);
-  const status = useStore((s) => s.status), cfg = useStore((s) => s.config);
+  const pending = useStore((s) => s.pending), status = useStore((s) => s.status), cfg = useStore((s) => s.config);
   const enter = async () => { setBusy(true); LS.set('qosa.name', name); const r = await run(api('guest', { name, avatar: av })); setBusy(false); if (r) signedIn(r); };
   const off = status !== 'online';
   return <section className="login"><div className="hero"><Hero /><h1 className="logo">Qoşa</h1></div>
     <form className="enter" onSubmit={(e) => { e.preventDefault(); if (!off && name.trim().length > 1) void enter(); }}>
+      {pending && <p className="called">Dostunuz sizi masada gözləyir. Adınızı yazın, birbaşa oturacaqsınız.</p>}
       <label htmlFor="nm">Masada adınız</label>
       <div className="namebox"><button type="button" aria-label="Nişanı dəyiş" onClick={() => { buzz(); setAv((av + 1) % AVATARS); }}><Avatar i={av} s={48} /></button><input id="nm" value={name} maxLength={16} autoComplete="nickname" placeholder="Məsələn, Rəşad" onChange={(e) => setName(e.target.value)} /></div>
-      <Btn kind="tile" cls="wide" disabled={off || busy || name.trim().length < 2} onClick={() => void enter()}>{off ? (status === 'connecting' ? 'Serverə qoşulur' : 'Server tapılmadı') : 'Oyuna gir'}</Btn>
+      <Btn kind="tile" cls="wide" disabled={off || busy || name.trim().length < 2} onClick={() => void enter()}>{off ? (status === 'connecting' ? 'Serverə qoşulur' : 'Server tapılmadı') : pending ? 'Masaya otur' : 'Oyuna gir'}</Btn>
       {cfg?.googleClientId && !native && <GoogleButton id={cfg.googleClientId} />}
       <div className="row2"><Btn onClick={() => go({ n: 'create', bot: true })}><Icon n="bot" s={20} />Botla oyna</Btn><Btn onClick={() => setSrv(true)}><Icon n="gear" s={20} />Server</Btn></div>
       <p className="fine">Davam etməklə <a href={(serverUrl() || '.') + '/mexfilik'} target="_blank" rel="noreferrer">məxfilik qaydasını</a> qəbul edirsiniz.</p>
@@ -58,17 +59,20 @@ export function Purse() {
 
 export function Home() {
   const me = useStore((s) => s.me)!, game = useStore((s) => s.game), [mode, setMode] = useState<Mode>((LS.get('qosa.mode') as Mode) || '2'), [busy, setBusy] = useState(false);
-  const r = me.ratings[game];
+  const r = me.ratings[game], n = useStore((s) => s.news), news = n && LS.get('qosa.news') !== String(n.id) ? n : null;
+  const fresh = !LS.get('qosa.lesson') && me.ratings.telefon.games + me.ratings.d101.games === 0;
   const quick = async () => { setBusy(true); await run(api('quick', { game, mode })); setBusy(false); };
   return <section className="page home">
     <header className="bar"><button type="button" className="mecard" onClick={() => tab({ n: 'profile' })}><Avatar i={me.avatar} s={42} /><span><b>{me.name}</b><small>{LEAGUES[me.league]} liqası</small></span></button><Purse /></header>
     <div className="scroll">
       <div className="hero"><Hero /></div>
+      {news && <div className="news" role="status"><Icon n="star" /><p>{news.text}</p><button type="button" aria-label="Elanı bağla" onClick={() => { LS.set('qosa.news', String(news.id)); set({ news: null }); }}><Icon n="close" s={18} /></button></div>}
       <div className="games" role="radiogroup" aria-label="Oyun">
         {(['telefon', 'd101'] as Game[]).map((g) => <button type="button" key={g} role="radio" aria-checked={game === g} onClick={() => { buzz('medium'); setGame(g); }}><b>{g === 'telefon' ? '365' : '101'}</b><small>{g === 'telefon' ? 'Telefon' : 'Klassik'}</small></button>)}
       </div>
       <Seg v={mode} set={(m) => { LS.set('qosa.mode', m); setMode(m); }} o={MODES} label="Oyunçu sayı" />
       <Btn kind="tile" cls="wide main" disabled={busy} onClick={() => void quick()} label={`Rəqib tap, giriş ${ENTRY} gümüş`}>Rəqib tap<span className="fee"><Silver s={17} />{ENTRY}</span></Btn>
+      {fresh && <button type="button" className="strip lesson" onClick={() => startLesson()}><Icon n="play" /><span className="grow"><b>Oynamağı öyrən</b><small>Əsl masada 9 gedişlik dərs</small></span></button>}
       <div className="trio">
         <Btn onClick={() => go({ n: 'create' })}><Icon n="lock" />Dostla masa</Btn>
         <Btn onClick={() => go({ n: 'lobby' })}><Icon n="table" />Açıq masalar</Btn>
@@ -126,11 +130,11 @@ export function Wait() {
   const [fr] = useLoad(() => api('friends', {}), [rev]);
   useEffect(() => { const h = setInterval(() => setSec((x) => x + 1), 1000); return () => clearInterval(h); }, []);
   const left = seatsOf(w.rules.mode) - w.players.length, on = fr?.friends.filter((f: FriendRow) => f.online && !w.players.some((p) => p.uid === f.id)) ?? [];
-  const text = `Qoşa dominoda masa qurdum (${GAME[w.rules.game]}). Parol: ${w.code}${serverUrl() && !native ? `\n${serverUrl()}` : ''}`;
+  const text = `Qoşa dominoda masa qurdum (${GAME[w.rules.game]}). ${serverUrl() ? `Bu linkə toxun, birbaşa masaya oturacaqsan:\n${serverUrl()}/?m=${w.code}` : `Parol: ${w.code}`}`;
   return <section className="page wait"><div className="scroll">
     <h1>{w.code ? 'Dostunuzu gözləyirik' : 'Rəqib axtarılır'}</h1><p>{GAME[w.rules.game]}, {MODE[w.rules.mode]}. {left} yer boşdur.</p>
     <div className={'ring n' + w.size}>{Array.from({ length: w.size }, (_, i) => { const p = w.players[i]; return <div key={i} className={p ? 'in' : ''}>{p ? <><Avatar i={p.avatar} s={58} /><b>{p.name}</b><small>{p.rating}</small></> : <><i /><small>boş yer</small></>}</div>; })}</div>
-    {w.code && <div className="pw"><small>Masanın parolu</small><strong>{w.code.split('').map((c, i) => <span key={i}>{c}</span>)}</strong><Btn kind="teal" cls="wide" onClick={async () => { const r = await share('Qoşa', text); if (r === 'copied') toast('Parol kopyalandı, dostunuza göndərin'); else if (r === 'no') toast('Parolu özünüz yazıb göndərin: ' + w.code); }}><Icon n="share" s={20} />Dosta göndər</Btn></div>}
+    {w.code && <div className="pw"><small>Masanın parolu</small><strong>{w.code.split('').map((c, i) => <span key={i}>{c}</span>)}</strong><Btn kind="teal" cls="wide" onClick={async () => { const r = await share('Qoşa', text); if (r === 'copied') toast('Dəvət linki kopyalandı, dostunuza göndərin'); else if (r === 'no') toast('Parolu özünüz yazıb göndərin: ' + w.code); }}><Icon n="share" s={20} />Dosta göndər</Btn></div>}
     {on.length > 0 && <><h3>Oyunda olan dostlar</h3><div className="cards">{on.map((f) => <div className="tcard" key={f.id}><Avatar i={f.avatar} s={38} /><b className="grow">{f.name}</b><Btn onClick={async () => { if (await run(api('invite', { id: f.id }))) toast(`${f.name} dəvət aldı`); }}>Çağır</Btn></div>)}</div></>}
     {!w.code && sec > 12 && <p className="hint">Hazırda oyunçu azdır. Boş yerləri botla doldura bilərsiniz.</p>}
   </div><footer className="foot">{w.isHost && <Btn kind={w.code ? 'ghost' : 'tile'} cls="wide" onClick={() => void run(api('fillBots', {}))}>Boş yerə bot otursun</Btn>}<Btn kind="quiet" cls="wide" onClick={() => void run(api('leaveWait', {}))}>Masadan qalx</Btn></footer></section>;
