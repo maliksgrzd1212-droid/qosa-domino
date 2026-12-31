@@ -180,15 +180,9 @@ function tryLayout(b: Board, bounds: { x: number; y: number }): Layout {
     if (!pool.length) return rectAt(tip, tip.d, double)!;
     let best = pool[0], bestV = -Infinity;
     for (const c of pool) {
-      let v = -c.k * 0.1 - (tip.double && c.k ? 6 : 0);
-      for (let grow = 0; grow < 8; grow++) {
-        const bx = bounds.x + grow, by = bounds.y + grow;
-        if (Math.abs(c.slot.x) + c.slot.w / 2 > bx || Math.abs(c.slot.y) + c.slot.h / 2 > by) { v -= 3; continue; }
-        const r = room(c.tip, end, 4, bx, by, [c.slot], hard);
-        if (r >= 3) break;
-        v -= 3 - r;
-        if (grow > 2) break;
-      }
+      const over = Math.max(0, Math.abs(c.slot.x) + c.slot.w / 2 - bounds.x, Math.abs(c.slot.y) + c.slot.h / 2 - bounds.y);
+      const r = room(c.tip, end, 4, bounds.x + over, bounds.y + over, [c.slot], hard);
+      const v = -c.k * 0.1 - (tip.double && c.k ? 4 : 0) - over * 3 - Math.max(0, 3 - r) * 1.5;
       if (v > bestV) { bestV = v; best = c; }
     }
     return best;
